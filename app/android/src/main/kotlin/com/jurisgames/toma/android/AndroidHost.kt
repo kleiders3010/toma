@@ -1,0 +1,200 @@
+package com.jurisgames.toma.android
+
+import android.content.ContentValues
+import android.content.Context
+import android.content.Intent
+import android.graphics.Typeface
+import android.media.MediaMetadataRetriever
+import android.net.Uri
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.provider.MediaStore
+import android.view.SurfaceHolder
+import android.view.SurfaceView
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.media3.common.util.Size
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.transformer.Composition
+import androidx.media3.transformer.CompositionPlayer
+import androidx.media3.transformer.ExportException
+import androidx.media3.transformer.ExportResult
+import androidx.media3.transformer.ProgressHolder
+import androidx.media3.transformer.Transformer
+import com.jurisgames.toma.model.Project
+import com.jurisgames.toma.ui.Host
+import com.jurisgames.toma.ui.Media
+import com.jurisgames.toma.ui.Player
+import java.io.File
+
+/**
+ * The phone's side of the editor: the system pickers (sources stay where they are, read through their content
+ * address), Media3's CompositionPlayer for the preview (the same Composition the export makes, text drawn over it
+ * by the screen from the same picture) and Transformer for the export into the gallery's Movies/Toma.
+ */
+@UnstableApi
+class AndroidHost(private val ctx: Context, private val launch: Launchers) : Host {
+    /** the activity's pickers (registered before it starts) */
+    interface Launchers {
+        fun media(done: (List<Uri>) -> Unit)
+        fun sounds(done: (List<Uri>) -> Unit)
+        fun project(done: (Uri?) -> Unit)
+    }
+
+    override val appFiles: File = ctx.filesDir
+    private val main = Handler(Looper.getMainLooper())
+    val painter = TextPainter(Typeface.createFromAsset(ctx.assets, "Toma-Text.ttf"))
+
+    private fun keep(u: Uri) = runCatching { ctx.contentResolver.takePersistableUriPermission(u, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+    override fun pickMedia(done: (List<String>) -> Unit) = launch.media { l -> l.forEach(::keep); done(l.map { it.toString() }) }
+    override fun pickSounds(done: (List<String>) -> Unit) = launch.sounds { l -> l.forEach(::keep); done(l.map { it.toString() }) }
+    override fun pickProject(done: (String?) -> Unit) = launch.project { u ->
+        done(u?.let { uri -> runCatching { File(ctx.cacheDir, "open.toma").apply { writeBytes(ctx.contentResolver.openInputStream(uri)!!.use { it.readBytes() }) }.path }.getOrNull() })
+    }
+    /** the video goes to the gallery (Movies/Toma) under this name */
+    override fun pickExport(suggested: String, done: (String?) -> Unit) = done("toma-${System.currentTimeMillis() / 1000}.mp4")
+
+    override fun probe(path: String): Media? = runCatching {
+        val type = ctx.contentResolver.getType(Uri.parse(path)) ?: ""
+        if (type.startsWith("image/")) {
+            val o = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            ctx.contentResolver.openInputStream(Uri.parse(path))!!.use { android.graphics.BitmapFactory.decodeStream(it, null, o) }
+            return Media(path, 0, o.outWidth, o.outHeight, false, true)
+        }
+        MediaMetadataRetriever().use { r ->
+            r.setDataSource(ctx, Uri.parse(path))
+            val ms = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0
+            var w = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 0
+            var h = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 0
+            val rot = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() ?: 0
+            if (rot == 90 || rot == 270) { val t = w; w = h; h = t }
+            val audio = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO) == "yes"
+            Media(path, ms, w, h, audio, false)
+        }
+    }.getOrNull()?.takeIf { it.still || it.ms > 0 }
+
+    override fun thumb(path: String, ms: Long, still: Boolean, maxSide: Int): ImageBitmap? = runCatching {
+        if (still) {
+            val o = android.graphics.BitmapFactory.Options().apply { inSampleSize = 4 }
+            ctx.contentResolver.openInputStream(Uri.parse(path))!!.use { android.graphics.BitmapFactory.decodeStream(it, null, o) }!!.asImageBitmap()
+        } else MediaMetadataRetriever().use { r ->
+            r.setDataSource(ctx, Uri.parse(path))
+            val b = if (Build.VERSION.SDK_INT >= 27) r.getScaledFrameAtTime(ms * 1000, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, maxSide, maxSide)
+            else r.getFrameAtTime(ms * 1000, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+            b!!.asImageBitmap()
+        }
+    }.getOrNull()
+
+    // ---- the preview: one CompositionPlayer on a SurfaceView ----
+    private var cp: CompositionPlayer? = null
+    private var shownProject: Project? = null
+    private var surface: SurfaceHolder? = null
+
+    private fun player(): CompositionPlayer = cp ?: CompositionPlayer.Builder(ctx).build().also { p ->
+        cp = p
+        surface?.let { p.setVideoSurface(it.surface, Size(it.surfaceFrame.width(), it.surfaceFrame.height())) }
+    }
+
+    /** the player shows [p] (set again only when it changed) */
+    private fun use(p: Project) {
+        if (p == shownProject) return
+        shownProject = p
+        player().setComposition(Media3Project.composition(p, painter, withText = false))
+        player().prepare()
+    }
+
+    override val surfaceView: (@Composable (Modifier) -> Unit) = { m ->
+        AndroidView(factory = { c -> SurfaceView(c).apply {
+            holder.addCallback(object : SurfaceHolder.Callback {
+                override fun surfaceCreated(h: SurfaceHolder) {}
+                override fun surfaceChanged(h: SurfaceHolder, f: Int, w: Int, hh: Int) { surface = h; cp?.setVideoSurface(h.surface, Size(w, hh)) }
+                override fun surfaceDestroyed(h: SurfaceHolder) { surface = null; cp?.clearVideoSurface() }
+            })
+        } }, modifier = m)
+    }
+
+    override fun textOver(p: Project, ms: Long, maxSide: Int): ImageBitmap? {
+        val which = painter.visible(p, ms)
+        if (which.isEmpty()) return null
+        val k = maxSide.toFloat() / maxOf(p.width, p.height)
+        return painter.draw(p, which, (p.width * k).toInt().coerceAtLeast(2), (p.height * k).toInt().coerceAtLeast(2)).asImageBitmap()
+    }
+
+    /** paused: the player shows the frame at [ms]; the picture itself is on the surface */
+    override fun frame(p: Project, ms: Long, maxSide: Int): ImageBitmap? {
+        if (p.clips.isEmpty()) return null
+        main.post { use(p); player().seekTo(ms) }
+        return null
+    }
+
+    override val player = object : Player {
+        private val tick = object : Runnable {
+            override fun run() {
+                val c = cp ?: return
+                onFrame?.invoke(null, c.currentPosition)
+                if (c.isPlaying || c.playWhenReady && c.playbackState != androidx.media3.common.Player.STATE_ENDED) main.postDelayed(this, 33)
+                else { onEnd?.invoke(); onFrame = null; onEnd = null }
+            }
+        }
+        private var onFrame: ((ImageBitmap?, Long) -> Unit)? = null
+        private var onEnd: (() -> Unit)? = null
+        override fun play(p: Project, fromMs: Long, onFrame: (ImageBitmap?, Long) -> Unit, onEnd: () -> Unit) = main.post {
+            this.onFrame = onFrame; this.onEnd = onEnd
+            use(p)
+            player().seekTo(fromMs)
+            player().play()
+            main.removeCallbacks(tick); main.postDelayed(tick, 33)
+        }.let { }
+        override fun stop() = main.post { cp?.pause(); main.removeCallbacks(tick); onFrame = null; onEnd = null }.let { }
+    }
+
+    // ---- the export ----
+    override fun export(p: Project, out: String, high: Boolean, progress: (Double) -> Unit, done: (String?) -> Unit) = main.post {
+        // in the app's own files, not the cache: Android empties caches when storage runs low, even during an export
+        val tmp = File(ctx.filesDir, "export.mp4").apply { delete() }
+        val t = Transformer.Builder(ctx)
+            .addListener(object : Transformer.Listener {
+                override fun onCompleted(c: Composition, r: ExportResult) { main.removeCallbacksAndMessages(PROGRESS); done(save(tmp, out)) }
+                override fun onError(c: Composition, r: ExportResult, e: ExportException) {
+                    main.removeCallbacksAndMessages(PROGRESS); tmp.delete(); done(e.errorCodeName + ": " + (e.message ?: ""))
+                }
+            }).build()
+        t.start(Media3Project.composition(p, painter, withText = true), tmp.path)
+        val holder = ProgressHolder()
+        fun poll() {
+            if (t.getProgress(holder) == Transformer.PROGRESS_STATE_AVAILABLE) progress(holder.progress / 100.0)
+            main.postAtTime({ poll() }, PROGRESS, android.os.SystemClock.uptimeMillis() + 300)
+        }
+        poll()
+    }.let { }
+
+    /** the finished file into the gallery (Movies/Toma); null when it worked, else what went wrong */
+    private fun save(tmp: File, name: String): String? = runCatching {
+        val v = ContentValues().apply {
+            put(MediaStore.Video.Media.DISPLAY_NAME, name)
+            put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
+            if (Build.VERSION.SDK_INT >= 29) { put(MediaStore.Video.Media.RELATIVE_PATH, "Movies/Toma"); put(MediaStore.Video.Media.IS_PENDING, 1) }
+        }
+        val col = if (Build.VERSION.SDK_INT >= 29) MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY) else MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+        val uri = ctx.contentResolver.insert(col, v)!!
+        ctx.contentResolver.openOutputStream(uri)!!.use { o -> tmp.inputStream().use { it.copyTo(o) } }
+        if (Build.VERSION.SDK_INT >= 29) ctx.contentResolver.update(uri, ContentValues().apply { put(MediaStore.Video.Media.IS_PENDING, 0) }, null, null)
+        lastSaved = uri
+        tmp.delete()
+        null
+    }.getOrElse { it.message ?: it.toString() }
+
+    private var lastSaved: Uri? = null
+    override fun open(path: String) {
+        val u = lastSaved ?: return
+        runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(u, "video/mp4").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)) }
+    }
+
+    fun release() { cp?.release(); cp = null }
+
+    private companion object { val PROGRESS = Any() }
+}

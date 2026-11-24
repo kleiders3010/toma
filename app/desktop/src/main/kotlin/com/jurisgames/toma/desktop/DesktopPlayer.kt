@@ -34,7 +34,7 @@ class DesktopPlayer(private val run: Runner, private val export: () -> FfmpegExp
     @Volatile private var session = 0
     private val procs = mutableListOf<Process>()
 
-    override fun play(p: Project, fromMs: Long, onFrame: (ImageBitmap, Long) -> Unit, onEnd: () -> Unit) {
+    override fun play(p: Project, fromMs: Long, onFrame: (ImageBitmap?, Long) -> Unit, onEnd: () -> Unit) {
         stop()
         val me = ++session
         val q = p.from(fromMs).scaledTo(PREVIEW)
@@ -47,7 +47,8 @@ class DesktopPlayer(private val run: Runner, private val export: () -> FfmpegExp
         val sound = run.stream(ex.sound(q, aDir), File(aDir, "log.txt"))
         mark("started")
         synchronized(procs) { procs += video; procs += sound }
-        val started = System.nanoTime()
+        // the wall clock's zero (nanoTime): used before the sound starts and after it ends, continuing from its last position
+        val clockZero = java.util.concurrent.atomic.AtomicLong(System.nanoTime())
         val line = java.util.concurrent.atomic.AtomicReference<SourceDataLine?>(null)
         Thread({
             runCatching {
@@ -62,6 +63,8 @@ class DesktopPlayer(private val run: Runner, private val export: () -> FfmpegExp
                     l.write(buf, 0, n)
                 }
                 if (session == me) l.drain()
+                // the sound has ended (it can end a moment before the pictures): time goes on from where it stopped
+                clockZero.set(System.nanoTime() - l.microsecondPosition * 1000); line.set(null)
                 l.stop(); l.close()
             }
         }, "toma-sound").apply { isDaemon = true }.start()
@@ -76,7 +79,7 @@ class DesktopPlayer(private val run: Runner, private val export: () -> FfmpegExp
                     if (n == 0L) mark("first picture")
                     val due = n * 1000 / q.fps
                     // the sound's clock when there is one, the wall clock otherwise
-                    fun now(): Long = line.get()?.let { l -> l.microsecondPosition / 1000 } ?: ((System.nanoTime() - started) / 1_000_000)
+                    fun now(): Long = line.get()?.let { l -> l.microsecondPosition / 1000 } ?: ((System.nanoTime() - clockZero.get()) / 1_000_000)
                     var t = now()
                     while (session == me && t < due) { Thread.sleep((due - t).coerceIn(1, 20)); t = now() }
                     if (n < 4 || n % 30 == 0L) mark("frame $n due $due clock $t line ${line.get() != null}")

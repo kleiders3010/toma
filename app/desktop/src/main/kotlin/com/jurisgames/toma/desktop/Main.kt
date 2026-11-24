@@ -87,12 +87,14 @@ class DesktopHost(private val owner: () -> Frame?) : Host {
     override fun thumb(path: String, ms: Long, still: Boolean, maxSide: Int): ImageBitmap? =
         run.picture(path, ms, maxSide, still)?.let { org.jetbrains.skia.Image.makeFromEncoded(it).toComposeImageBitmap() }
 
+    /** each preview frame has its own folder (a new one can start before the last one ended) */
+    private val frames = java.util.concurrent.atomic.AtomicInteger()
     override fun frame(p: Project, ms: Long, maxSide: Int): ImageBitmap? = runCatching {
         val q = p.from(ms).scaledTo(maxSide)
         if (q.clips.isEmpty()) return null
-        val plan = exporter().pictures(q, File(work, "frame"))
+        val plan = exporter().pictures(q, File(work, "frame${frames.incrementAndGet() % 4}"))
         val args = plan.args.dropLast(1) + listOf("-frames:v", "1", "pipe:1")
-        val proc = run.stream(plan.copy(args = args), File(work, "frame-log.txt"))
+        val proc = run.stream(plan.copy(args = args), File(plan.files.keys.first().let { File(it).parentFile }, "log.txt"))
         val bytes = proc.inputStream.readBytes()
         proc.waitFor()
         if (bytes.size < q.width * q.height * 4) null else rgbaImage(bytes.copyOf(q.width * q.height * 4), q.width, q.height)

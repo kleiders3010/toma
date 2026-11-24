@@ -1,5 +1,7 @@
 package com.jurisgames.toma.ui
 
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import com.jurisgames.toma.model.Project
 import java.io.File
@@ -7,9 +9,9 @@ import java.io.File
 /** What a picked file holds. [still]: a picture, not a video. */
 data class Media(val path: String, val ms: Long, val width: Int, val height: Int, val hasAudio: Boolean, val still: Boolean)
 
-/** Playback of a project: frames arrive with their time on the video; [stop] ends it at once. */
+/** Playback of a project: frames arrive with their time on the video (no picture: the host's own surface shows it); [stop] ends it at once. */
 interface Player {
-    fun play(p: Project, fromMs: Long, onFrame: (ImageBitmap, Long) -> Unit, onEnd: () -> Unit)
+    fun play(p: Project, fromMs: Long, onFrame: (ImageBitmap?, Long) -> Unit, onEnd: () -> Unit)
     fun stop()
 }
 
@@ -28,6 +30,10 @@ interface Host {
     /** the finished video's frame at [ms], text included, at most [maxSide] pixels */
     fun frame(p: Project, ms: Long, maxSide: Int): ImageBitmap?
     val player: Player
+    /** a video surface of the platform's own that shows the preview (Android); null: [frame] / [player] pictures */
+    val surfaceView: (@Composable (Modifier) -> Unit)? get() = null
+    /** with a [surfaceView]: the text over the video at [ms], drawn by the platform the way its export draws it */
+    fun textOver(p: Project, ms: Long, maxSide: Int): ImageBitmap? = null
     /** makes the video; [progress] 0..1; [done] gets null when it worked, else what went wrong */
     fun export(p: Project, out: String, high: Boolean, progress: (Double) -> Unit, done: (String?) -> Unit)
     /** shows a finished file (the system's player / folder) */

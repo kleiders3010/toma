@@ -44,9 +44,9 @@ class ScreenTest {
     )
 
     /** draws the screen until [ready] holds (frames come from ffmpeg on other threads), saves it, returns it */
-    private fun shot(name: String, editor: Editor, ready: (org.jetbrains.skia.Image) -> Boolean = { true }): org.jetbrains.skia.Image {
+    private fun shot(name: String, editor: Editor, w: Int = 1280, h: Int = 860, ready: (org.jetbrains.skia.Image) -> Boolean = { true }): org.jetbrains.skia.Image {
         val host = DesktopHost { null }
-        val scene = ImageComposeScene(1280, 860, Density(1f)) { AppTheme { TomaApp(host, editor) } }
+        val scene = ImageComposeScene(w, h, Density(1f)) { AppTheme { TomaApp(host, editor) } }
         var img = scene.render(0)
         val t0 = System.nanoTime()
         var k = 1L
@@ -61,10 +61,10 @@ class ScreenTest {
     }
 
     /** how colourful the preview area is (the picture of the video shows; an empty frame is flat) */
-    private fun previewColours(img: org.jetbrains.skia.Image): Int {
+    private fun previewColours(img: org.jetbrains.skia.Image, x0: Int = 390, x1: Int = 570, y0: Int = 120, y1: Int = 560): Int {
         val bmp = org.jetbrains.skia.Bitmap.makeFromImage(img)
         val seen = HashSet<Int>()
-        for (y in 120 until 560 step 7) for (x in 390 until 570 step 5) seen += bmp.getColor(x, y) and 0xF0F0F0
+        for (y in y0 until y1 step 7) for (x in x0 until x1 step 5) seen += bmp.getColor(x, y) and 0xF0F0F0
         return seen.size
     }
 
@@ -83,6 +83,8 @@ class ScreenTest {
         shot("3-clip", e2) { previewColours(it) > 60 }
         val e3 = Editor(project()); e3.playhead = 3000; e3.pick = Pick.SoundAt(0)
         shot("4-music", e3) { previewColours(it) > 60 }
+        val e4 = Editor(project()); e4.playhead = 1500; e4.pick = Pick.TextAt(0)
+        shot("5-phone", e4, 412, 915) { previewColours(it, 150, 260, 110, 320) > 60 } // the phone layout (one column), at a phone's size in dp
     }
 
     @Test fun playbackKeepsThePace() {

@@ -13,3 +13,4 @@ dependencyResolutionManagement {
 }
 rootProject.name = "toma"
 include(":desktop")
+include(":android")
