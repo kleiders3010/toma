@@ -1,6 +1,7 @@
 package com.jurisgames.toma.export
 
 import com.jurisgames.toma.model.Project
+import com.jurisgames.toma.model.ProjectFile
 import com.jurisgames.toma.model.TextFit
 import java.io.File
 import java.util.Locale
@@ -12,7 +13,13 @@ import java.util.Locale
  * what people type). No watermark, ever.
  */
 class FfmpegExport(private val fontFile: String, private val measure: (String, Int) -> Int, private val encoder: String = Encoders.FALLBACK) {
-    data class Plan(val args: List<String>, val files: Map<String, String>)
+    /**
+     * What to run: ffmpeg's [args], the text [files] to write first (path to content), the folder ffmpeg runs in
+     * ([dir], the work folder) and the [font] to copy there. The graph names the font and the text files by plain
+     * names inside [dir], so no user's path (a profile like O'Brien, brackets, commas) ever goes into the filter
+     * language (safety audit TM-8, 2026-11-24).
+     */
+    data class Plan(val args: List<String>, val files: Map<String, String>, val dir: String = "", val font: String? = null)
 
     fun plan(p: Project, out: String, work: File, quality: Quality = Quality.HIGH): Plan =
         build(p, work, pic = true, snd = true) { v, a -> listOf("-map", "[$v]", "-map", "[$a]") +
@@ -40,11 +47,16 @@ class FfmpegExport(private val fontFile: String, private val measure: (String, I
         val w = p.width; val h = p.height
         val bg = "0x%06X".format(p.background)
         // inputs: clips first, then sounds
-        p.clips.forEach { c ->
-            if (c.still) args += listOf("-loop", "1", "-framerate", "${p.fps}", "-t", sec(c.length()), "-i", c.source)
-            else args += listOf("-ss", sec(c.sourceIn), "-t", sec(c.sourceOut - c.sourceIn + 100), "-i", c.source) // seek in the file: never decode what is cut off
+        // every input: a file on this device, read only through ffmpeg's file protocol (safety audit TM-1)
+        fun input(src: String): List<String> {
+            require(ProjectFile.localSource(src)) { "not a file on this device: $src" }
+            return listOf("-protocol_whitelist", "file", "-i", src)
         }
-        if (snd) p.sounds.forEach { s -> args += listOf("-ss", sec(s.sourceIn), "-t", sec(s.duration + 100), "-i", s.source) }
+        p.clips.forEach { c ->
+            if (c.still) args += listOf("-loop", "1", "-framerate", "${p.fps}", "-t", sec(c.length())) + input(c.source)
+            else args += listOf("-ss", sec(c.sourceIn), "-t", sec(c.sourceOut - c.sourceIn + 100)) + input(c.source) // seek in the file: never decode what is cut off
+        }
+        if (snd) p.sounds.forEach { s -> args += listOf("-ss", sec(s.sourceIn), "-t", sec(s.duration + 100)) + input(s.source) }
         p.clips.forEachIndexed { i, c ->
             if (pic) {
                 val cut = if (c.still) "" else "trim=duration=${sec(c.sourceOut - c.sourceIn)},"
@@ -77,7 +89,7 @@ class FfmpegExport(private val fontFile: String, private val measure: (String, I
                 files[f.path] = line
                 val y = (top + j * lh + (lh - px) / 2).toInt()
                 val o = "t${k}_$j"
-                g.append("[$v]drawtext=fontfile=${esc(fontFile)}:textfile=${esc(f.path)}:expansion=none:fontsize=$px:fontcolor=0x%06X".format(t.color))
+                g.append("[$v]drawtext=fontfile=${esc(FONT)}:textfile=${esc(f.name)}:expansion=none:fontsize=$px:fontcolor=0x%06X".format(t.color))
                     .append(border)
                     .append(":x=(w*${num(t.x)})-text_w/2:y=$y")
                     .append(":enable='between(t,${sec(t.start)},${sec(t.start + t.duration)})'[$o];\n")
@@ -102,7 +114,7 @@ class FfmpegExport(private val fontFile: String, private val measure: (String, I
         files[graph.path] = g.toString().trimEnd(';', '\n')
         args += listOf("-/filter_complex", graph.path)
         args += tail(v, a)
-        return Plan(args, files)
+        return Plan(args, files, work.path, fontFile)
     }
 
     /** bits per pixel of each frame: HIGH is about 11 Mbit/s for 1080x1920 at 30 fps (what phones record at) */
@@ -124,7 +136,9 @@ class FfmpegExport(private val fontFile: String, private val measure: (String, I
             steps += s
             return steps.joinToString("") { "atempo=${num(it)}," }
         }
-        /** a path inside the filter graph: forward slashes, colons escaped, quoted */
+        /** the font's name inside the work folder (Plan.font is copied there) */
+        const val FONT = "font.ttf"
+        /** a name inside the filter graph: forward slashes, colons escaped, quoted (our own plain names only, see Plan) */
         fun esc(path: String) = "'" + path.replace('\\', '/').replace(":", "\\:").replace("'", "") + "'"
     }
 }

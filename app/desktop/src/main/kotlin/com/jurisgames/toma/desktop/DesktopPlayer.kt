@@ -50,8 +50,13 @@ class DesktopPlayer(private val run: Runner, private val export: () -> FfmpegExp
         // the wall clock's zero (nanoTime): used before the sound starts and after it ends, continuing from its last position
         val clockZero = java.util.concurrent.atomic.AtomicLong(System.nanoTime())
         val line = java.util.concurrent.atomic.AtomicReference<SourceDataLine?>(null)
+        // the sound and the clock start with the first picture: on a busy computer the first picture can take a second,
+        // and a clock already running would drop the first frames as late, so playback skipped its start (2026-11-24)
+        val firstPicture = java.util.concurrent.CountDownLatch(1)
         Thread({
             runCatching {
+                firstPicture.await(5, java.util.concurrent.TimeUnit.SECONDS)
+                if (session != me) return@runCatching
                 val fmt = AudioFormat(48000f, 16, 2, true, false)
                 val l = AudioSystem.getSourceDataLine(fmt).apply { open(fmt, 48000 * 4 / 5); start() }
                 line.set(l); mark("sound open")
@@ -76,7 +81,7 @@ class DesktopPlayer(private val run: Runner, private val export: () -> FfmpegExp
                 while (session == me) {
                     val frame = ByteArray(size)
                     try { inp.readFully(frame) } catch (_: java.io.EOFException) { break }
-                    if (n == 0L) mark("first picture")
+                    if (n == 0L) { mark("first picture"); clockZero.set(System.nanoTime()); firstPicture.countDown() }
                     val due = n * 1000 / q.fps
                     // the sound's clock when there is one, the wall clock otherwise
                     fun now(): Long = line.get()?.let { l -> l.microsecondPosition / 1000 } ?: ((System.nanoTime() - clockZero.get()) / 1_000_000)
@@ -87,6 +92,7 @@ class DesktopPlayer(private val run: Runner, private val export: () -> FfmpegExp
                     n++
                 }
             }
+            firstPicture.countDown() // no picture at all: the sound thread must not wait for one
             if (session == me) { stopProcs(); onEnd() }
         }, "toma-pictures").apply { isDaemon = true }.start()
     }

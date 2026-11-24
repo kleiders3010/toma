@@ -26,6 +26,7 @@ import androidx.media3.transformer.ExportResult
 import androidx.media3.transformer.ProgressHolder
 import androidx.media3.transformer.Transformer
 import com.jurisgames.toma.model.Project
+import com.jurisgames.toma.model.ProjectFile
 import com.jurisgames.toma.ui.Host
 import com.jurisgames.toma.ui.Media
 import com.jurisgames.toma.ui.Player
@@ -53,7 +54,24 @@ class AndroidHost(private val ctx: Context, private val launch: Launchers) : Hos
     override fun pickMedia(done: (List<String>) -> Unit) = launch.media { l -> l.forEach(::keep); done(l.map { it.toString() }) }
     override fun pickSounds(done: (List<String>) -> Unit) = launch.sounds { l -> l.forEach(::keep); done(l.map { it.toString() }) }
     override fun pickProject(done: (String?) -> Unit) = launch.project { u ->
-        done(u?.let { uri -> runCatching { File(ctx.cacheDir, "open.toma").apply { writeBytes(ctx.contentResolver.openInputStream(uri)!!.use { it.readBytes() }) }.path }.getOrNull() })
+        // copied to the cache to be read (at most ProjectFile.MAX_BYTES: never a whole huge file in memory, audit TM-3);
+        // the editor reads it inside done(), so the copy is deleted right after (audit TM-4)
+        val f = File(ctx.cacheDir, "open.toma")
+        done(u?.let { uri -> runCatching {
+            ctx.contentResolver.openInputStream(uri)!!.use { inp ->
+                val out = java.io.ByteArrayOutputStream()
+                val buf = ByteArray(64 * 1024)
+                while (true) {
+                    val n = inp.read(buf)
+                    if (n < 0) break
+                    out.write(buf, 0, n)
+                    require(out.size() <= ProjectFile.MAX_BYTES) { "too big for a project" }
+                }
+                f.writeBytes(out.toByteArray())
+            }
+            f.path
+        }.getOrNull() })
+        f.delete()
     }
     /** the video goes to the gallery (Movies/Toma) under this name */
     override fun pickExport(suggested: String, done: (String?) -> Unit) = done("toma-${System.currentTimeMillis() / 1000}.mp4")

@@ -49,7 +49,21 @@ class DesktopHost(private val owner: () -> Frame?) : Host {
         val appData = System.getenv("APPDATA") ?: (System.getProperty("user.home") + "/.local/share")
         File(appData, "Toma")
     }.apply { mkdirs() }
-    private val work = File(System.getProperty("java.io.tmpdir"), "toma-work").apply { mkdirs() }
+    /**
+     * ffmpeg's work files (the typed texts, the graph): one folder per running Toma, deleted when it closes; a
+     * folder left by a Toma that is no longer running is deleted at start, and an export's own files after it ends
+     * (safety audit TM-4: nothing typed stays behind in %TEMP%).
+     */
+    private val work = File(System.getProperty("java.io.tmpdir"), "toma-work").let { root ->
+        root.listFiles()?.forEach { f ->
+            val pid = f.name.toLongOrNull()
+            if (pid == null || !ProcessHandle.of(pid).isPresent) f.deleteRecursively()
+        }
+        File(root, ProcessHandle.current().pid().toString()).apply {
+            mkdirs()
+            Runtime.getRuntime().addShutdownHook(Thread { deleteRecursively() })
+        }
+    }
     val run = Runner(ffmpegDir())
     private val font = fontFile()
     private val measure = fontMeasure(font)
@@ -107,8 +121,9 @@ class DesktopHost(private val owner: () -> Frame?) : Host {
             val err = runCatching {
                 // made next to the target first, then moved over it: a failed export never leaves half a file
                 val tmp = File(File(out).parentFile, File(out).nameWithoutExtension + ".part.mp4")
-                val plan = exporter().plan(p, tmp.path, File(work, "export"), if (high) FfmpegExport.Quality.HIGH else FfmpegExport.Quality.DRAFT)
-                val r = run.export(plan, p.length(), progress)
+                val dir = File(work, "export")
+                val plan = exporter().plan(p, tmp.path, dir, if (high) FfmpegExport.Quality.HIGH else FfmpegExport.Quality.DRAFT)
+                val r = try { run.export(plan, p.length(), progress) } finally { dir.deleteRecursively() }
                 if (r.code != 0) { tmp.delete(); return@runCatching r.out.ifBlank { "ffmpeg ${r.code}" } }
                 java.nio.file.Files.move(tmp.toPath(), File(out).toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
                 null
@@ -128,7 +143,7 @@ fun main(args: Array<String>) {
         System.err.println("toma check: ffmpeg ${if (r?.code == 0) "ok" else "missing"}, font ${if (font) "ok" else "failed"}")
         kotlin.system.exitProcess(if (r?.code == 0 && font) 0 else 1)
     }
-    com.jurisgames.toma.ui.AppInfo.version = "1.0.0 desktop"
+    com.jurisgames.toma.ui.AppInfo.version = "1.0.1 desktop"
     DesktopPlayer.warmUp()
     application {
         var frame: Frame? = null

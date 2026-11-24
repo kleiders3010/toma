@@ -31,6 +31,12 @@ Android and Windows (Kotlin, Compose).
   at 1080x2400; `python store/make_graphics.py [es]`: icon and feature graphic.
 - Android: `./gradlew :android:connectedDebugAndroidTest` on a phone or emulator: a real export read back.
 
+## Checking a download
+
+The Windows installer is not code-signed yet, so Windows may say "unknown publisher". Each release's notes list the
+SHA-256 of every file; to check yours, in PowerShell: `Get-FileHash .\Toma-<version>.msi` (or `certutil -hashfile
+Toma-<version>.msi SHA256`) and compare. The Android app on Google Play is signed by Play.
+
 ## Problems or ideas
 
 In the app: Send feedback (top bar). If the app doesn't open at all, open an issue at

@@ -65,6 +65,18 @@ class ExportTest {
         assertEquals(30.0, p.fps, 0.01) // pinned: the project rate, whatever the sources had (25 here)
     }
 
+    /** Safety audit TM-8 (2026-11-24): a Windows user like O'Brien (the work folder and the font live in the profile). */
+    @Test fun textWorksInAFolderWithQuotesAndBrackets() {
+        val odd = File(work, "O'Brien [x], y;z %t {a}").apply { mkdirs() }
+        val font2 = File(odd, "My 'font'.ttf").also { File(font).copyTo(it, overwrite = true) }.path
+        val out = File(odd, "out.mp4").path
+        val plan = FfmpegExport(font2, fontMeasure(font2), encoder).plan(base().copy(texts = listOf(TextItem("it's", start = 0, duration = 1000))),
+            out, File(odd, "work"), FfmpegExport.Quality.DRAFT)
+        val r = run.export(plan)
+        assertEquals(0, r.code, r.out.takeLast(3000))
+        assertTrue(File(out).length() > 0)
+    }
+
     @Test fun textShowsOnlyAtItsTimes() {
         val plain = export(base(), "plain.mp4")
         val withText = export(base().copy(texts = listOf(TextItem("Hola: it's \"Toma\" 100%", start = 500, duration = 1500, size = 0.12))), "text.mp4")

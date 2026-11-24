@@ -32,6 +32,7 @@ class MainActivity : ComponentActivity() {
         })
         com.jurisgames.toma.ui.AppInfo.version = runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull().orEmpty() + " android"
         com.jurisgames.toma.ui.AppInfo.engine = "Media3 1.11.1, Android " + android.os.Build.VERSION.RELEASE
+        com.jurisgames.toma.ui.AppInfo.system = "Android " + android.os.Build.VERSION.RELEASE // never the kernel build (audit TM-5)
         val save = Autosave(host.appFiles)
         val editor = Editor(save.read() ?: Project(), save::write)
         setContent { AppTheme { TomaApp(host, editor) } }

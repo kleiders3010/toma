@@ -93,7 +93,8 @@ fun clock(ms: Long): String {
 /** Where the project being edited lives: one file, saved after every change, opened again at the next start. */
 class Autosave(dir: File) {
     val file = File(dir, "current.toma")
-    fun read(): Project? = runCatching { ProjectFile.read(file.readText()) }.getOrNull()
+    // checked like any opened file (ProjectFile.readChecked), so a bad project can't break every start
+    fun read(): Project? = runCatching { require(file.length() <= ProjectFile.MAX_BYTES); ProjectFile.read(file.readText()) }.getOrNull()
     fun write(p: Project) = runCatching {
         file.parentFile.mkdirs()
         val tmp = File(file.parentFile, file.name + ".part")
@@ -132,8 +133,10 @@ fun TomaApp(host: Host, editor: Editor) {
 
     val newProject = { stop(); editor.load(Project()) }
     val openProject = { stop(); host.pickProject { f -> f?.let { path ->
-        runCatching { ProjectFile.read(File(path).readText()) }.onSuccess { q ->
+        runCatching { File(path).also { require(it.length() <= ProjectFile.MAX_BYTES) }.let { ProjectFile.readChecked(it.readText()) } }.onSuccess { r ->
+            val q = r.project
             editor.load(q)
+            if (r.leftOut > 0) message = tr("Left out of this project (not files on this device):") + " ${r.leftOut}"
             scope.launch(Dispatchers.IO) { (q.clips.map { it.source } + q.sounds.map { it.source }).distinct().forEach { s -> host.probe(s)?.let { editor.media[s] = it } } }
         }.onFailure { message = tr("That file isn't a Toma project.") }
     } } }

@@ -71,7 +71,7 @@ object Feedback {
             val vm = System.getProperty("java.vm.name") ?: ""
             val platform = if (vm.contains("Dalvik", true) || vm.contains("ART", false)) "android" else "desktop"
             append(",\n  \"details\": {\n    \"platform\": ${str(platform)},\n")
-            append("    \"system\": ${str("${System.getProperty("os.name")} ${System.getProperty("os.version")}")},\n")
+            append("    \"system\": ${str(AppInfo.system)},\n")
             append("    \"diagnostics\": [\n")
             append(details.trimEnd().lines().joinToString(",\n") { "      " + str(it) })
             append("\n    ]\n  }")
@@ -170,5 +170,10 @@ fun FeedbackDialog(onSent: () -> Unit, onClose: () -> Unit) {
 object AppInfo {
     @Volatile var version: String = ""
     @Volatile var engine: String = "not started"
-    fun diagnostics(): String = listOf("app: Toma $version", "system: " + System.getProperty("os.name", "?") + " " + System.getProperty("os.version", ""), "video: $engine", "language: " + (if (spanish) "es" else "en")).joinToString("\n")
+    /**
+     * The system by its release only ("Windows 11", "Android 15"), never a kernel or build string: on Android
+     * os.version is the kernel build, which narrows down the phone (safety audit TM-5). Android sets it at start.
+     */
+    @Volatile var system: String = System.getProperty("os.name", "?")
+    fun diagnostics(): String = listOf("app: Toma $version", "system: $system", "video: $engine", "language: " + (if (spanish) "es" else "en")).joinToString("\n")
 }

@@ -1,5 +1,6 @@
 package com.jurisgames.toma.export
 
+import com.jurisgames.toma.model.ProjectFile
 import java.io.File
 
 /** Runs ffmpeg / ffprobe from [dir] (empty: from PATH). */
@@ -14,13 +15,21 @@ class Runner(private val dir: String = "") {
         return Result(p.waitFor(), out)
     }
 
-    private fun write(plan: FfmpegExport.Plan) =
+    /** writes the plan's files and puts the font in its folder; the process to start, run in that folder */
+    private fun write(plan: FfmpegExport.Plan): ProcessBuilder {
         plan.files.forEach { (path, text) -> File(path).apply { parentFile.mkdirs(); writeText(text) } }
+        val pb = ProcessBuilder(listOf(exe("ffmpeg")) + plan.args)
+        if (plan.dir.isNotEmpty()) {
+            val dir = File(plan.dir).apply { mkdirs() }
+            plan.font?.let { f -> val to = File(dir, FfmpegExport.FONT); if (to.length() != File(f).length()) File(f).copyTo(to, overwrite = true) }
+            pb.directory(dir)
+        }
+        return pb
+    }
 
     /** writes the plan's files, runs it; [progress] hears how much of [lengthMs] is done; ffmpeg's output on failure */
     fun export(plan: FfmpegExport.Plan, lengthMs: Long = 0, progress: (Double) -> Unit = {}): Result {
-        write(plan)
-        val p = ProcessBuilder(listOf(exe("ffmpeg")) + plan.args).redirectErrorStream(true).start()
+        val p = write(plan).redirectErrorStream(true).start()
         val tail = ArrayDeque<String>()
         p.inputStream.bufferedReader().forEachLine { l ->
             if (l.startsWith("out_time_us=") && lengthMs > 0) l.substringAfter('=').toLongOrNull()?.let { progress((it / 1000.0 / lengthMs).coerceIn(0.0, 1.0)) }
@@ -31,16 +40,18 @@ class Runner(private val dir: String = "") {
 
     /** starts a plan whose output is a stream (the preview); what ffmpeg says goes to [log] */
     fun stream(plan: FfmpegExport.Plan, log: File): Process {
-        write(plan)
-        // the command next to its log: a preview that misbehaves can be run again by hand
-        runCatching { File(log.parentFile, log.nameWithoutExtension + "-args.txt").writeText(plan.args.joinToString("\n")) }
-        return ProcessBuilder(listOf(exe("ffmpeg")) + plan.args).redirectError(log).start()
+        val pb = write(plan)
+        // the command next to its log, only when debugging (-Dtoma.debug): it holds every source's path (audit TM-4)
+        if (System.getProperty("toma.debug") != null)
+            runCatching { File(log.parentFile, log.nameWithoutExtension + "-args.txt").writeText(plan.args.joinToString("\n")) }
+        return pb.redirectError(log).start()
     }
 
     /** one picture of [file] at [ms] (a still picture: its only one), at most [maxSide] pixels, as PNG bytes */
     fun picture(file: String, ms: Long, maxSide: Int, still: Boolean): ByteArray? {
+        if (!ProjectFile.localSource(file)) return null // only files on this device (audit TM-1)
         val seek = if (still) emptyList() else listOf("-ss", FfmpegExport.sec(ms))
-        val p = ProcessBuilder(listOf(exe("ffmpeg"), "-hide_banner", "-nostdin", "-v", "error") + seek + listOf("-i", file, "-frames:v", "1",
+        val p = ProcessBuilder(listOf(exe("ffmpeg"), "-hide_banner", "-nostdin", "-v", "error") + seek + listOf("-protocol_whitelist", "file", "-i", file, "-frames:v", "1",
             "-vf", "scale=$maxSide:$maxSide:force_original_aspect_ratio=decrease", "-f", "image2pipe", "-c:v", "png", "pipe:1"))
             .redirectError(ProcessBuilder.Redirect.DISCARD).start()
         val bytes = p.inputStream.readBytes()
@@ -51,8 +62,10 @@ class Runner(private val dir: String = "") {
     data class Probe(val ms: Long, val width: Int, val height: Int, val hasAudio: Boolean, val fps: Double)
 
     fun probe(file: String): Probe {
+        require(ProjectFile.localSource(file)) { "not a file on this device" } // audit TM-1
         val r = run("ffprobe", listOf("-v", "error", "-show_entries",
-            "format=duration:stream=codec_type,width,height,r_frame_rate", "-of", "default=noprint_wrappers=1", file))
+            "format=duration:stream=codec_type,width,height,r_frame_rate", "-of", "default=noprint_wrappers=1",
+            "-protocol_whitelist", "file", "-i", file))
         require(r.code == 0) { "can't read $file" }
         val kv = r.out.lines().mapNotNull { l -> l.split('=', limit = 2).takeIf { it.size == 2 }?.let { it[0].trim() to it[1].trim() } }
         val w = kv.firstOrNull { it.first == "width" }?.second?.toIntOrNull() ?: 0
