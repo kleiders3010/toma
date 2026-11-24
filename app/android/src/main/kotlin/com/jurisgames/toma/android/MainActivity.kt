@@ -33,7 +33,8 @@ class MainActivity : ComponentActivity() {
         f.delete()
         uri ?: return@registerForActivityResult
         val ok = text != null && runCatching { contentResolver.openOutputStream(uri, "wt")!!.use { it.write(text) } }.isSuccess
-        if (!ok) runCatching { android.provider.DocumentsContract.deleteDocument(contentResolver, uri) }
+        // never an empty file (APP-RULE 226), but never someone's older file either: only one we began writing or an empty one (S4-3)
+        if (!ok && (text != null || runCatching { contentResolver.openAssetFileDescriptor(uri, "r")!!.use { it.length == 0L } }.getOrDefault(false))) runCatching { android.provider.DocumentsContract.deleteDocument(contentResolver, uri) }
         android.widget.Toast.makeText(this, if (ok) com.jurisgames.toma.ui.tr("Saved") else com.jurisgames.toma.ui.tr("Couldn't save it"), android.widget.Toast.LENGTH_LONG).show()
     }
     private lateinit var host: AndroidHost

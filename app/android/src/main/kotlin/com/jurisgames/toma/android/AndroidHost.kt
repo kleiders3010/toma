@@ -83,7 +83,7 @@ class AndroidHost(private val ctx: Context, private val launch: Launchers) : Hos
             waiting.delete()
             done(u?.let { uri ->
                 val ok = runCatching { ctx.contentResolver.openOutputStream(uri, "wt")!!.use { it.write(text.toByteArray()) } }.isSuccess
-                if (!ok) runCatching { android.provider.DocumentsContract.deleteDocument(ctx.contentResolver, uri) }
+                if (!ok) runCatching { android.provider.DocumentsContract.deleteDocument(ctx.contentResolver, uri) } // S4-3: the text is in hand, so every failure began writing over it
                 ok
             })
         }
