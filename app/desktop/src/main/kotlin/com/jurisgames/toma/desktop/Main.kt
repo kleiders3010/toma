@@ -54,7 +54,7 @@ class DesktopHost(private val owner: () -> Frame?) : Host {
     private val font = fontFile()
     private val measure = fontMeasure(font)
     /** the H.264 encoder this computer has (tried once, in the background, when the app opens) */
-    val encoder: String by lazy { Encoders.pick(run) ?: Encoders.FALLBACK }
+    val encoder: String by lazy { (Encoders.pick(run) ?: Encoders.FALLBACK).also { com.jurisgames.toma.ui.AppInfo.engine = "ffmpeg, $it" } }
     private fun exporter() = FfmpegExport(font, measure, encoder)
     private val jobs = Executors.newSingleThreadExecutor { r -> Thread(r, "toma-export").apply { isDaemon = true } }
 
@@ -128,6 +128,7 @@ fun main(args: Array<String>) {
         System.err.println("toma check: ffmpeg ${if (r?.code == 0) "ok" else "missing"}, font ${if (font) "ok" else "failed"}")
         kotlin.system.exitProcess(if (r?.code == 0 && font) 0 else 1)
     }
+    com.jurisgames.toma.ui.AppInfo.version = "0.1.0 desktop"
     DesktopPlayer.warmUp()
     application {
         var frame: Frame? = null

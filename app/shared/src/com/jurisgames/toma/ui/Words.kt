@@ -23,6 +23,18 @@ private val ES = mapOf(
     "Volume" to "Volumen", "Watch it" to "Verlo", "Your video is ready" to "Tu video está listo", "Zoom" to "Zoom",
     "Open a project" to "Abrir un proyecto", "Add videos or photos" to "Agregar videos o fotos", "Add music or sound" to "Agregar música o sonido",
     "Save the video" to "Guardar el video",
+    "Cancel" to "Cancelar", "Hide what's sent" to "Ocultar qué se envía", "Include technical details" to "Incluir detalles técnicos",
+    "It couldn't be sent. Check your connection and try again, or write to hello@jurisgames.com." to
+        "No se pudo enviar. Revisá la conexión y probá de nuevo, o escribí a hello@jurisgames.com.",
+    "It goes to the person who makes this app. Thanks for helping!" to "Le llega a quien hace esta app. ¡Gracias por ayudar!",
+    "See what's sent" to "Ver qué se envía", "Send feedback" to "Enviar comentarios", "Send" to "Enviar", "Sending…" to "Enviando…",
+    "Thanks! It was sent." to "¡Gracias! Se envió.", "What happened, or what would make it better?" to "¿Qué pasó, o qué la haría mejor?",
+    "Write a few words first." to "Escribí algunas palabras primero.",
+    "Your email, if you'd like an answer (optional)" to "Tu email, si querés una respuesta (opcional)",
+    "Something isn't working" to "Algo no funciona", "An idea" to "Una idea", "Something else" to "Otra cosa",
+    "App version, system and how videos are made on it. Never your videos, photos or their names." to
+        "Versión de la app, sistema y cómo hace los videos. Nunca tus videos, fotos ni sus nombres.",
+    "Feedback" to "Comentarios",
 )
 
 val spanish: Boolean by lazy { (System.getProperty("toma.lang") ?: Locale.getDefault().language) == "es" }

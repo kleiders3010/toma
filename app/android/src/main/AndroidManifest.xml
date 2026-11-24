@@ -1,7 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <!-- No internet, no accounts: everything happens on the phone. Saving to the gallery needs no permission from
-         Android 10 on; older phones ask for it. -->
+    <!-- No accounts, nothing uploaded: the editing happens on the phone. The internet is used only by "Send
+         feedback", when the person presses Send. Saving to the gallery needs no permission from Android 10 on;
+         older phones ask for it. -->
+    <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />
     <application
         android:label="Toma"

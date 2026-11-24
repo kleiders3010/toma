@@ -51,6 +51,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -107,6 +108,7 @@ fun TomaApp(host: Host, editor: Editor) {
     var exporting by remember { mutableStateOf<Double?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
     var done by remember { mutableStateOf<String?>(null) }
+    var feedback by remember { mutableStateOf(false) }
 
     fun stop() { host.player.stop(); playing = false }
     fun play() {
@@ -145,6 +147,10 @@ fun TomaApp(host: Host, editor: Editor) {
         Project.RATIOS.forEach { (name, wh) ->
             FilterChip(selected = p.width == wh.first && p.height == wh.second, onClick = { editor.change { it.copy(width = wh.first, height = wh.second) } }, label = { Text(name) })
         }
+    }
+    // "Send feedback" in the main bar, like every Juris Games app (feedback_test.mjs looks for its tag)
+    val feedbackButton: @Composable () -> Unit = {
+        TextButton(onClick = { stop(); feedback = true }, modifier = Modifier.testTag("feedbackMenu")) { Text(tr("Send feedback")) }
     }
     val exportButton: @Composable () -> Unit = {
         Button(onClick = exportVideo, enabled = p.clips.isNotEmpty() && exporting == null) { Text(tr("Export video")) }
@@ -197,6 +203,7 @@ fun TomaApp(host: Host, editor: Editor) {
                     OutlinedButton(onClick = openProject) { Text(tr("Open")) }
                     TextButton(onClick = editor::undo, enabled = editor.canUndo) { Text(tr("Undo")) }
                     TextButton(onClick = editor::redo, enabled = editor.canRedo) { Text(tr("Redo")) }
+                    feedbackButton()
                     Spacer(Modifier.weight(1f))
                     ratios()
                     Spacer(Modifier.width(8.dp))
@@ -230,6 +237,7 @@ fun TomaApp(host: Host, editor: Editor) {
                     OutlinedButton(onClick = newProject) { Text(tr("New")) }
                     OutlinedButton(onClick = openProject) { Text(tr("Open")) }
                     ratios()
+                    feedbackButton()
                 }
                 Column(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     preview(Modifier.weight(1f).fillMaxWidth())
@@ -255,6 +263,7 @@ fun TomaApp(host: Host, editor: Editor) {
             confirmButton = { Button(onClick = { host.open(out); done = null }) { Text(tr("Watch it")) } },
             dismissButton = { TextButton(onClick = { done = null }) { Text(tr("Close")) } })
     }
+    if (feedback) FeedbackDialog(onSent = { feedback = false; message = tr("Thanks! It was sent.") }, onClose = { feedback = false })
     message?.let { m ->
         AlertDialog(onDismissRequest = { message = null }, text = { Text(m) }, confirmButton = { TextButton(onClick = { message = null }) { Text(tr("OK")) } })
     }

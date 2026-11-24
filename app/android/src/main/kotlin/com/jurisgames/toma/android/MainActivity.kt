@@ -30,6 +30,8 @@ class MainActivity : ComponentActivity() {
             override fun sounds(done: (List<Uri>) -> Unit) { soundsDone = done; sounds.launch(arrayOf("audio/*", "video/*")) }
             override fun project(done: (Uri?) -> Unit) { projectDone = done; project.launch(arrayOf("*/*")) }
         })
+        com.jurisgames.toma.ui.AppInfo.version = runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull().orEmpty() + " android"
+        com.jurisgames.toma.ui.AppInfo.engine = "Media3 1.11.1, Android " + android.os.Build.VERSION.RELEASE
         val save = Autosave(host.appFiles)
         val editor = Editor(save.read() ?: Project(), save::write)
         setContent { AppTheme { TomaApp(host, editor) } }

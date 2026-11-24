@@ -19,7 +19,7 @@ Edit videos on your own phone with every tool included: nothing locked, nothing 
 • Frames for every place you post: 9:16 (Reels, Shorts, TikTok), 16:9, 1:1 and 4:5
 • Undo and redo every step; your project is saved as you work
 • Export in full quality (1080p), with no watermark and no time limit, straight to your gallery
-• No account, no ads, no uploads: your videos never leave your phone (the app has no internet access)
+• No account, no ads, no uploads: your videos never leave your phone (the internet is used only to send feedback)
 • Open source (Apache-2.0); also on Windows
 • English and Spanish
 
@@ -39,6 +39,6 @@ Editá videos en tu propio celular con todas las herramientas incluidas: nada bl
 • Cuadros para cada lugar donde publicás: 9:16 (Reels, Shorts, TikTok), 16:9, 1:1 y 4:5
 • Deshacé y rehacé cada paso; tu proyecto se guarda mientras trabajás
 • Exportá en calidad completa (1080p), sin marca de agua ni límite de tiempo, directo a tu galería
-• Sin cuenta, sin anuncios, sin subir nada: tus videos nunca salen de tu celular (la app no usa internet)
+• Sin cuenta, sin anuncios, sin subir nada: tus videos nunca salen de tu celular (internet solo para enviar comentarios)
 • Código abierto (Apache-2.0); también para Windows
 • Inglés y español
