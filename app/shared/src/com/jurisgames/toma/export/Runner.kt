@@ -14,10 +14,37 @@ class Runner(private val dir: String = "") {
         return Result(p.waitFor(), out)
     }
 
-    /** writes the plan's files, runs it; returns ffmpeg's output on failure */
-    fun export(plan: FfmpegExport.Plan): Result {
+    private fun write(plan: FfmpegExport.Plan) =
         plan.files.forEach { (path, text) -> File(path).apply { parentFile.mkdirs(); writeText(text) } }
-        return run("ffmpeg", plan.args)
+
+    /** writes the plan's files, runs it; [progress] hears how much of [lengthMs] is done; ffmpeg's output on failure */
+    fun export(plan: FfmpegExport.Plan, lengthMs: Long = 0, progress: (Double) -> Unit = {}): Result {
+        write(plan)
+        val p = ProcessBuilder(listOf(exe("ffmpeg")) + plan.args).redirectErrorStream(true).start()
+        val tail = ArrayDeque<String>()
+        p.inputStream.bufferedReader().forEachLine { l ->
+            if (l.startsWith("out_time_us=") && lengthMs > 0) l.substringAfter('=').toLongOrNull()?.let { progress((it / 1000.0 / lengthMs).coerceIn(0.0, 1.0)) }
+            else if (!l.contains('=') || l.startsWith("[")) { tail.addLast(l); if (tail.size > 60) tail.removeFirst() }
+        }
+        return Result(p.waitFor(), tail.joinToString("\n"))
+    }
+
+    /** starts a plan whose output is a stream (the preview); what ffmpeg says goes to [log] */
+    fun stream(plan: FfmpegExport.Plan, log: File): Process {
+        write(plan)
+        // the command next to its log: a preview that misbehaves can be run again by hand
+        runCatching { File(log.parentFile, log.nameWithoutExtension + "-args.txt").writeText(plan.args.joinToString("\n")) }
+        return ProcessBuilder(listOf(exe("ffmpeg")) + plan.args).redirectError(log).start()
+    }
+
+    /** one picture of [file] at [ms] (a still picture: its only one), at most [maxSide] pixels, as PNG bytes */
+    fun picture(file: String, ms: Long, maxSide: Int, still: Boolean): ByteArray? {
+        val seek = if (still) emptyList() else listOf("-ss", FfmpegExport.sec(ms))
+        val p = ProcessBuilder(listOf(exe("ffmpeg"), "-hide_banner", "-nostdin", "-v", "error") + seek + listOf("-i", file, "-frames:v", "1",
+            "-vf", "scale=$maxSide:$maxSide:force_original_aspect_ratio=decrease", "-f", "image2pipe", "-c:v", "png", "pipe:1"))
+            .redirectError(ProcessBuilder.Redirect.DISCARD).start()
+        val bytes = p.inputStream.readBytes()
+        return if (p.waitFor() == 0 && bytes.isNotEmpty()) bytes else null
     }
 
     /** what a source file holds: length in ms, picture size, whether it has sound */

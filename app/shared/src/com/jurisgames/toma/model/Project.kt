@@ -53,6 +53,38 @@ data class Project(
     }
     fun replaceClip(i: Int, c: Clip) = copy(clips = clips.mapIndexed { k, x -> if (k == i) c else x })
 
+    /**
+     * The same video, starting at [ms] of this one (playback from the playhead): earlier clips go, the clip under
+     * [ms] starts where the playhead is, text and sounds move earlier by [ms] and lose what was before it.
+     */
+    fun from(ms: Long): Project {
+        if (ms <= 0) return this
+        val (i, src) = at(ms) ?: return copy(clips = emptyList(), texts = emptyList(), sounds = emptyList())
+        val c = clips[i]
+        val first = if (c.sourceOut - src < 1) emptyList() else listOf(c.copy(sourceIn = if (c.still) c.sourceIn else src,
+            sourceOut = if (c.still) c.sourceIn + (c.sourceOut - src) else c.sourceOut))
+        val t = texts.mapNotNull { x ->
+            val end = x.start + x.duration
+            if (end <= ms) null else x.copy(start = (x.start - ms).coerceAtLeast(0), duration = end - maxOf(x.start, ms))
+        }
+        val s = sounds.mapNotNull { x ->
+            val end = x.start + x.duration
+            if (end <= ms) null else {
+                val cut = (ms - x.start).coerceAtLeast(0)
+                x.copy(start = (x.start - ms).coerceAtLeast(0), sourceIn = x.sourceIn + cut, duration = x.duration - cut)
+            }
+        }
+        return copy(clips = first + clips.drop(i + 1), texts = t, sounds = s)
+    }
+
+    /** the same video in a smaller frame (the preview); text sizes are parts of the frame, so they follow */
+    fun scaledTo(maxSide: Int): Project {
+        val k = maxSide.toDouble() / maxOf(width, height)
+        if (k >= 1) return this
+        fun even(v: Double) = (v.toInt() / 2 * 2).coerceAtLeast(2)
+        return copy(width = even(width * k), height = even(height * k))
+    }
+
     companion object {
         const val MIN_CLIP = 100L
         /** the frame shapes people pick from (width x height) */

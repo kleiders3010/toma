@@ -14,7 +14,24 @@ import java.util.Locale
 class FfmpegExport(private val fontFile: String, private val measure: (String, Int) -> Int) {
     data class Plan(val args: List<String>, val files: Map<String, String>)
 
-    fun plan(p: Project, out: String, work: File, quality: Quality = Quality.HIGH): Plan {
+    fun plan(p: Project, out: String, work: File, quality: Quality = Quality.HIGH): Plan =
+        build(p, work, pic = true, snd = true) { v, a -> listOf("-map", "[$v]", "-map", "[$a]",
+            "-c:v", "libx264", "-preset", quality.preset, "-crf", "${quality.crf}", "-pix_fmt", "yuv420p",
+            "-r", "${p.fps}", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", "-t", sec(p.length()), "-progress", "pipe:1", out) }
+
+    /** the preview's picture: raw RGBA frames of [p]'s size on ffmpeg's output, [p.fps] a second */
+    fun pictures(p: Project, work: File): Plan =
+        build(p, work, pic = true, snd = false) { v, _ -> listOf("-map", "[$v]", "-f", "rawvideo", "-pix_fmt", "rgba", "-t", sec(p.length()), "pipe:1") }
+
+    /** the preview's sound: 48 kHz stereo 16-bit on ffmpeg's output */
+    fun sound(p: Project, work: File): Plan =
+        build(p, work, pic = false, snd = true) { _, a -> listOf("-map", "[$a]", "-f", "s16le", "-ar", "48000", "-ac", "2", "-t", sec(p.length()), "pipe:1") }
+
+    /**
+     * The graph for [p]: [pic] builds the picture half, [snd] the sound half (the preview runs each on its own;
+     * ffmpeg refuses a graph with an output nobody takes, and building only what is used halves its work).
+     */
+    private fun build(p: Project, work: File, pic: Boolean, snd: Boolean, tail: (String, String) -> List<String>): Plan {
         require(p.clips.isNotEmpty()) { "nothing to export" }
         val args = mutableListOf("-hide_banner", "-y", "-nostdin")
         val files = linkedMapOf<String, String>()
@@ -24,16 +41,19 @@ class FfmpegExport(private val fontFile: String, private val measure: (String, I
         // inputs: clips first, then sounds
         p.clips.forEach { c ->
             if (c.still) args += listOf("-loop", "1", "-framerate", "${p.fps}", "-t", sec(c.length()), "-i", c.source)
-            else args += listOf("-i", c.source)
+            else args += listOf("-ss", sec(c.sourceIn), "-t", sec(c.sourceOut - c.sourceIn + 100), "-i", c.source) // seek in the file: never decode what is cut off
         }
-        p.sounds.forEach { s -> args += listOf("-i", s.source) }
+        if (snd) p.sounds.forEach { s -> args += listOf("-ss", sec(s.sourceIn), "-t", sec(s.duration + 100), "-i", s.source) }
         p.clips.forEachIndexed { i, c ->
-            val cut = if (c.still) "" else "trim=start=${sec(c.sourceIn)}:end=${sec(c.sourceOut)},"
-            g.append("[$i:v]${cut}setpts=(PTS-STARTPTS)/${num(c.speed)},")
-                .append("scale=$w:$h:force_original_aspect_ratio=decrease,pad=$w:$h:(ow-iw)/2:(oh-ih)/2:color=$bg,")
-                .append("setsar=1,fps=${p.fps},format=yuv420p[v$i];\n")
+            if (pic) {
+                val cut = if (c.still) "" else "trim=duration=${sec(c.sourceOut - c.sourceIn)},"
+                g.append("[$i:v]${cut}setpts=(PTS-STARTPTS)/${num(c.speed)},")
+                    .append("scale=$w:$h:force_original_aspect_ratio=decrease,pad=$w:$h:(ow-iw)/2:(oh-ih)/2:color=$bg,")
+                    .append("setsar=1,fps=${p.fps},format=yuv420p[v$i];\n")
+            }
+            if (!snd) return@forEachIndexed
             if (c.hasAudio && !c.still) {
-                g.append("[$i:a]atrim=start=${sec(c.sourceIn)}:end=${sec(c.sourceOut)},asetpts=PTS-STARTPTS,")
+                g.append("[$i:a]atrim=duration=${sec(c.sourceOut - c.sourceIn)},asetpts=PTS-STARTPTS,")
                     .append(tempo(c.speed)).append("volume=${num(c.volume)},")
             } else {
                 g.append("anullsrc=r=48000:cl=stereo,atrim=duration=${sec(c.length())},")
@@ -41,10 +61,10 @@ class FfmpegExport(private val fontFile: String, private val measure: (String, I
             // every piece the same length as its picture, so the join never drifts
             g.append("aformat=sample_rates=48000:channel_layouts=stereo,apad,atrim=duration=${sec(c.length())}[a$i];\n")
         }
-        p.clips.indices.forEach { g.append("[v$it][a$it]") }
-        g.append("concat=n=${p.clips.size}:v=1:a=1[vc][ac];\n")
+        p.clips.indices.forEach { g.append((if (pic) "[v$it]" else "") + (if (snd) "[a$it]" else "")) }
+        g.append("concat=n=${p.clips.size}:v=${if (pic) 1 else 0}:a=${if (snd) 1 else 0}" + (if (pic) "[vc]" else "") + (if (snd) "[ac]" else "") + ";\n")
         var v = "vc"
-        p.texts.forEachIndexed { k, t ->
+        if (pic) p.texts.forEachIndexed { k, t ->
             val lay = TextFit.fit(t.text, w, (t.size * h).toInt(), measure)
             val px = lay.px
             val lh = px * TextFit.LINE_SPACING
@@ -64,11 +84,11 @@ class FfmpegExport(private val fontFile: String, private val measure: (String, I
             }
         }
         var a = "ac"
-        if (p.sounds.isNotEmpty()) {
+        if (snd && p.sounds.isNotEmpty()) {
             val n = p.clips.size
             p.sounds.forEachIndexed { k, s ->
                 val fade = if (s.fade > 0) ",afade=t=in:d=${sec(s.fade)},afade=t=out:st=${sec((s.duration - s.fade).coerceAtLeast(0))}:d=${sec(s.fade)}" else ""
-                g.append("[${n + k}:a]atrim=start=${sec(s.sourceIn)}:duration=${sec(s.duration)},asetpts=PTS-STARTPTS,")
+                g.append("[${n + k}:a]atrim=duration=${sec(s.duration)},asetpts=PTS-STARTPTS,")
                     .append("aformat=sample_rates=48000:channel_layouts=stereo,volume=${num(s.volume)}$fade,")
                     .append("adelay=${s.start}:all=1[s$k];\n")
             }
@@ -79,9 +99,8 @@ class FfmpegExport(private val fontFile: String, private val measure: (String, I
         }
         val graph = File(work, "graph.txt")
         files[graph.path] = g.toString().trimEnd(';', '\n')
-        args += listOf("-/filter_complex", graph.path, "-map", "[$v]", "-map", "[$a]")
-        args += listOf("-c:v", "libx264", "-preset", quality.preset, "-crf", "${quality.crf}", "-pix_fmt", "yuv420p",
-            "-r", "${p.fps}", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", "-t", sec(p.length()), out)
+        args += listOf("-/filter_complex", graph.path)
+        args += tail(v, a)
         return Plan(args, files)
     }
 
