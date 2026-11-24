@@ -43,6 +43,7 @@ private val ES = mapOf(
     SAVED_COPY to "Guardado. Abrilo con \"Abrir un archivo de Toma\" en este u otro dispositivo; los videos y fotos que usa también tienen que estar ahí.",
     "It couldn't be saved there. Try another folder." to "No se pudo guardar ahí. Probá otra carpeta.",
     "Starting..." to "Empezando...", "Keep Toma open until it's done." to "Dejá Toma abierto hasta que termine.",
+    "Couldn't save it" to "No se pudo guardar",
     "Saved" to "Guardado", "in" to "en", "Share" to "Compartir", "Show in folder" to "Mostrar en la carpeta",
     "In your Gallery, in the Toma album (Movies/Toma)." to "En tu Galería, en el álbum Toma (Movies/Toma).",
     "The video couldn't be made" to "No se pudo hacer el video", "Technical details" to "Detalles técnicos", "Hide technical details" to "Ocultar detalles técnicos",

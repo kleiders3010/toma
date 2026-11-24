@@ -39,6 +39,7 @@ import java.io.File
  */
 @UnstableApi
 class AndroidHost(private val ctx: Context, private val launch: Launchers) : Host {
+    companion object { const val PENDING_COPY = "pending-copy.toma"; private val PROGRESS = Any() }
     /** the activity's pickers (registered before it starts) */
     interface Launchers {
         fun media(done: (List<Uri>) -> Unit)
@@ -74,11 +75,22 @@ class AndroidHost(private val ctx: Context, private val launch: Launchers) : Hos
         }.getOrNull() })
         f.delete()
     }
-    override fun saveCopy(suggested: String, text: String, done: (Boolean?) -> Unit) = launch.saveCopy(suggested) { u ->
-        done(u?.let { uri -> runCatching { ctx.contentResolver.openOutputStream(uri, "wt")!!.use { it.write(text.toByteArray()) } }.isSuccess })
+    override fun saveCopy(suggested: String, text: String, done: (Boolean?) -> Unit) {
+        // APP-RULE 226: the copy also waits on disk, in case Android closes the app while the picker is open
+        val waiting = File(appFiles, PENDING_COPY)
+        runCatching { waiting.writeText(text) }
+        launch.saveCopy(suggested) { u ->
+            waiting.delete()
+            done(u?.let { uri ->
+                val ok = runCatching { ctx.contentResolver.openOutputStream(uri, "wt")!!.use { it.write(text.toByteArray()) } }.isSuccess
+                if (!ok) runCatching { android.provider.DocumentsContract.deleteDocument(ctx.contentResolver, uri) }
+                ok
+            })
+        }
     }
-    /** the video goes to the gallery (Movies/Toma) under this name */
-    override fun pickExport(suggested: String, done: (String?) -> Unit) = done("toma-${System.currentTimeMillis() / 1000}.mp4")
+    /** the video goes to the gallery (Movies/Toma) under the dated name it was given (APP-RULE 220; the gallery adds
+     * " (1)" to a second one the same day) */
+    override fun pickExport(suggested: String, done: (String?) -> Unit) = done(suggested)
 
     private val shownNames = java.util.concurrent.ConcurrentHashMap<String, String>()
     override fun name(path: String): String = shownNames.getOrPut(path) {
@@ -250,5 +262,4 @@ class AndroidHost(private val ctx: Context, private val launch: Launchers) : Hos
 
     fun release() { cp?.release(); cp = null }
 
-    private companion object { val PROGRESS = Any() }
 }

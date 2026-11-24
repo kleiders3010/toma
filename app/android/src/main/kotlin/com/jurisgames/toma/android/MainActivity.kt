@@ -22,7 +22,20 @@ class MainActivity : ComponentActivity() {
     private val media = registerForActivityResult(ActivityResultContracts.PickMultipleVisualMedia()) { mediaDone?.invoke(it); mediaDone = null }
     private val sounds = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { soundsDone?.invoke(it); soundsDone = null }
     private val project = registerForActivityResult(ActivityResultContracts.OpenDocument()) { projectDone?.invoke(it); projectDone = null }
-    private val copy = registerForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { copyDone?.invoke(it); copyDone = null }
+    private val copy = registerForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+        val done = copyDone
+        copyDone = null
+        if (done != null) { done(uri); return@registerForActivityResult }
+        // APP-RULE 226: Android closed the app while the picker was open: the copy waits on disk; write it, never an
+        // empty file, and say what happened (nobody else is left to)
+        val f = java.io.File(filesDir, AndroidHost.PENDING_COPY)
+        val text = f.takeIf { it.exists() }?.let { runCatching { it.readBytes() }.getOrNull() }
+        f.delete()
+        uri ?: return@registerForActivityResult
+        val ok = text != null && runCatching { contentResolver.openOutputStream(uri, "wt")!!.use { it.write(text) } }.isSuccess
+        if (!ok) runCatching { android.provider.DocumentsContract.deleteDocument(contentResolver, uri) }
+        android.widget.Toast.makeText(this, if (ok) com.jurisgames.toma.ui.tr("Saved") else com.jurisgames.toma.ui.tr("Couldn't save it"), android.widget.Toast.LENGTH_LONG).show()
+    }
     private lateinit var host: AndroidHost
 
     override fun onCreate(savedInstanceState: Bundle?) {
