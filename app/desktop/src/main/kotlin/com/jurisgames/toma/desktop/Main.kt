@@ -128,7 +128,7 @@ fun main(args: Array<String>) {
         System.err.println("toma check: ffmpeg ${if (r?.code == 0) "ok" else "missing"}, font ${if (font) "ok" else "failed"}")
         kotlin.system.exitProcess(if (r?.code == 0 && font) 0 else 1)
     }
-    com.jurisgames.toma.ui.AppInfo.version = "0.1.0 desktop"
+    com.jurisgames.toma.ui.AppInfo.version = "1.0.0 desktop"
     DesktopPlayer.warmUp()
     application {
         var frame: Frame? = null

@@ -25,7 +25,10 @@ Android and Windows (Kotlin, Compose).
 ## Tests
 
 - Desktop: `cd app && ./gradlew :desktop:test`: real exports read back by ffprobe and compared frame by frame,
-  the editor's actions, the screen drawn off-screen (pictures in `desktop/build/shots`), playback pace.
+  the editor's actions, the screen drawn off-screen (pictures in `desktop/build/shots`), playback pace, and every
+  button fitting a small phone's screen (`PhoneFitTest`, 360 dp).
+- Store pictures: `./gradlew :desktop:test --tests '*StoreShots*' -Pstore=1 -Plang=en` (or `es`): phone screenshots
+  at 1080x2400; `python store/make_graphics.py [es]`: icon and feature graphic.
 - Android: `./gradlew :android:connectedDebugAndroidTest` on a phone or emulator: a real export read back.
 
 ## Problems or ideas

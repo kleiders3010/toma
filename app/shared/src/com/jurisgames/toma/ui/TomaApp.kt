@@ -7,6 +7,9 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -100,6 +103,7 @@ class Autosave(dir: File) {
 }
 
 @Composable
+@OptIn(ExperimentalLayoutApi::class)
 fun TomaApp(host: Host, editor: Editor) {
     val scope = rememberCoroutineScope()
     val p = editor.project
@@ -174,20 +178,20 @@ fun TomaApp(host: Host, editor: Editor) {
         }
     }
     val controls: @Composable () -> Unit = {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.padding(top = 8.dp).horizontalScroll(rememberScrollState())) {
-            Button(onClick = { if (playing) stop() else play() }, enabled = p.clips.isNotEmpty()) { Text(if (playing) tr("Pause") else tr("Play")) }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally), verticalArrangement = Arrangement.spacedBy(4.dp),
+            itemVerticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
+            Button(onClick = { if (playing) stop() else play() }, enabled = p.clips.isNotEmpty(), contentPadding = Tight) { Text(if (playing) tr("Pause") else tr("Play")) }
             Text("${clock(editor.playhead)} / ${clock(p.length())}", fontSize = 15.sp)
-            OutlinedButton(onClick = { stop(); editor.split() }, enabled = p.at(editor.playhead) != null) { Text(tr("Split here")) }
-            OutlinedButton(onClick = { stop(); editor.deletePicked() }, enabled = editor.pick != null) { Text(tr("Delete")) }
+            OutlinedButton(onClick = { stop(); editor.split() }, enabled = p.at(editor.playhead) != null, contentPadding = Tight) { Text(tr("Split here")) }
+            OutlinedButton(onClick = { stop(); editor.deletePicked() }, enabled = editor.pick != null, contentPadding = Tight) { Text(tr("Delete")) }
         }
     }
     val addRow: @Composable () -> Unit = {
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            OutlinedButton(onClick = { stop(); addMedia(host, editor, scope) }) { Text(tr("+ Video or photo")) }
-            OutlinedButton(onClick = { stop(); editor.addText() }, enabled = p.clips.isNotEmpty()) { Text(tr("+ Text")) }
+        FlowRow(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            OutlinedButton(onClick = { stop(); addMedia(host, editor, scope) }, contentPadding = Tight) { Text(tr("+ Video or photo")) }
+            OutlinedButton(onClick = { stop(); editor.addText() }, enabled = p.clips.isNotEmpty(), contentPadding = Tight) { Text(tr("+ Text")) }
             OutlinedButton(onClick = { stop(); host.pickSounds { l -> scope.launch { editor.addSounds(withContext(Dispatchers.IO) { l.mapNotNull(host::probe) }) } } },
-                enabled = p.clips.isNotEmpty()) { Text(tr("+ Music or sound")) }
+                enabled = p.clips.isNotEmpty(), contentPadding = Tight) { Text(tr("+ Music or sound")) }
         }
     }
 
@@ -232,10 +236,11 @@ fun TomaApp(host: Host, editor: Editor) {
                     Spacer(Modifier.weight(1f))
                     exportButton()
                 }
-                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    OutlinedButton(onClick = newProject) { Text(tr("New")) }
-                    OutlinedButton(onClick = openProject) { Text(tr("Open")) }
+                // wraps instead of scrolling: nothing hides past a small phone's edge (PhoneFitTest)
+                FlowRow(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically) {
+                    OutlinedButton(onClick = newProject, contentPadding = Tight) { Text(tr("New")) }
+                    OutlinedButton(onClick = openProject, contentPadding = Tight) { Text(tr("Open")) }
                     ratios()
                     feedbackButton()
                 }
@@ -268,6 +273,13 @@ fun TomaApp(host: Host, editor: Editor) {
         AlertDialog(onDismissRequest = { message = null }, text = { Text(m) }, confirmButton = { TextButton(onClick = { message = null }) { Text(tr("OK")) } })
     }
 }
+
+/** timeline pictures are made one at a time, so they never hold up the preview's frame */
+@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+private val ThumbLane = Dispatchers.IO.limitedParallelism(1)
+
+/** button padding: tighter than Material's 24 dp sides, so a phone's rows fit */
+private val Tight = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
 
 /** how big the preview frame is drawn (its longer side, pixels) */
 const val PREVIEW = 720
@@ -303,13 +315,18 @@ private fun Timeline(host: Host, editor: Editor, onSeek: (Long) -> Unit) {
                         val starts = p.starts()
                         p.clips.forEachIndexed { i, c ->
                             val picked = editor.pick == Pick.ClipAt(i)
-                            val key = "${c.source}@${c.sourceIn}"
-                            LaunchedEffect(key) { if (key !in thumbs) thumbs[key] = withContext(Dispatchers.IO) { host.thumb(c.source, c.sourceIn, c.still, 160) } }
+                            val boxDp = maxOf(4f, c.length() * zoom - 2)
+                            val tiles = maxOf(1, kotlin.math.ceil(boxDp / 56f).toInt())
+                            val frames = if (c.still) 1 else minOf(tiles, 6)
+                            val keys = List(frames) { f -> val at = if (c.still) c.sourceIn else c.sourceIn + ((f + 0.5) / frames * (c.sourceOut - c.sourceIn)).toLong(); "${c.source}@$at" to at }
+                            keys.forEach { (key, at) -> LaunchedEffect(key) { if (key !in thumbs) thumbs[key] = withContext(ThumbLane) { host.thumb(c.source, at, c.still, 160) } } }
                             Box(Modifier.offset(x = (starts[i] * zoom).dp).width(maxOf(4f, c.length() * zoom - 2).dp).fillMaxHeight()
                                 .clip(RoundedCornerShape(6.dp)).background(ClipColor)
                                 .border(if (picked) 2.dp else 0.dp, if (picked) Accent else Color.Transparent, RoundedCornerShape(6.dp))
                                 .clickable { editor.pick = Pick.ClipAt(i); onSeek(starts[i]) }) {
-                                thumbs[key]?.let { Image(it, null, Modifier.fillMaxHeight().aspectRatio(1f), contentScale = ContentScale.Crop) }
+                                Row(Modifier.fillMaxSize()) {
+                                    for (t in 0 until tiles) thumbs[keys[t * frames / tiles].first]?.let { Image(it, null, Modifier.fillMaxHeight().aspectRatio(1f), contentScale = ContentScale.Crop) }
+                                }
                                 Text((if (c.speed != 1.0) "${num(c.speed)}x  " else "") + clock(c.length()), fontSize = 10.sp, color = Color.White,
                                     modifier = Modifier.align(Alignment.BottomEnd).background(Color(0x88000000)).padding(horizontal = 3.dp))
                             }

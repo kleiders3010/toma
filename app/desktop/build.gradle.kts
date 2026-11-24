@@ -11,6 +11,8 @@ dependencies {
     implementation(compose.material3)
     testImplementation(kotlin("test"))
     testImplementation("junit:junit:4.13.2")
+    @OptIn(org.jetbrains.compose.ExperimentalComposeLibrary::class)
+    testImplementation(compose.desktop.uiTestJUnit4)
 }
 
 compose.desktop {
@@ -21,7 +23,7 @@ compose.desktop {
             appResourcesRootDir.set(project.layout.projectDirectory.dir("resources"))
             targetFormats(org.jetbrains.compose.desktop.application.dsl.TargetFormat.Msi)
             packageName = "Toma"
-            packageVersion = "0.1.0"
+            packageVersion = "1.0.0"
             vendor = "Juris Games"
             description = "Video editor on your own device, no watermark, no accounts"
             windows {
@@ -40,4 +42,7 @@ tasks.test {
     val shipped = layout.projectDirectory.dir("resources/windows").asFile
     systemProperty("toma.ffmpeg", (project.findProperty("ffmpeg") as String?) ?: if (File(shipped, "ffmpeg.exe").exists()) shipped.path else "")
     systemProperty("toma.res", layout.projectDirectory.dir("resources/common").asFile.path)
+    // store screenshots (StoreShots): -Pstore=1 -Plang=en|es
+    (project.findProperty("store") as String?)?.let { systemProperty("toma.store", it) }
+    (project.findProperty("lang") as String?)?.let { systemProperty("toma.lang", it) }
 }
