@@ -159,7 +159,8 @@ fun TomaApp(host: Host, editor: Editor, projects: Projects? = null) {
     }
     val exportVideo = {
         stop(); exportAsk = false
-        host.pickExport("toma-video.mp4") { out -> out ?: return@pickExport
+        // APP-RULES 220: the saved name is a noun and the date ("Video 2026-11-24.mp4"), not "toma-video.mp4" every time
+        host.pickExport("Video ${java.time.LocalDate.now()}.mp4") { out -> out ?: return@pickExport
             exporting = 0.0
             val me = ++exportJob
             // 720p: the same video with a long side of 1280 (texts are sized by the frame, so they scale with it)
