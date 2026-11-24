@@ -17,6 +17,8 @@ compose.desktop {
     application {
         mainClass = "com.jurisgames.toma.desktop.MainKt"
         nativeDistributions {
+            // the font for every platform; ffmpeg's LGPL build for Windows (scripts/fetch-ffmpeg.sh)
+            appResourcesRootDir.set(project.layout.projectDirectory.dir("resources"))
             targetFormats(org.jetbrains.compose.desktop.application.dsl.TargetFormat.Msi)
             packageName = "Toma"
             packageVersion = "0.1.0"
@@ -32,7 +34,10 @@ compose.desktop {
     }
 }
 
-// Export tests run ffmpeg/ffprobe: -Pffmpeg=<folder with ffmpeg.exe and ffprobe.exe> (default: PATH)
+// Tests run the ffmpeg the app ships (scripts/fetch-ffmpeg.sh puts it in resources/windows; -Pffmpeg=<folder> for
+// another one, PATH when neither is there) and its font (resources/common).
 tasks.test {
-    systemProperty("toma.ffmpeg", (project.findProperty("ffmpeg") as String?) ?: "")
+    val shipped = layout.projectDirectory.dir("resources/windows").asFile
+    systemProperty("toma.ffmpeg", (project.findProperty("ffmpeg") as String?) ?: if (File(shipped, "ffmpeg.exe").exists()) shipped.path else "")
+    systemProperty("toma.res", layout.projectDirectory.dir("resources/common").asFile.path)
 }

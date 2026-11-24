@@ -11,13 +11,14 @@ import java.util.Locale
  * The filter graph goes in a file (no quoting on the command line) and each text in its own file (no escaping of
  * what people type). No watermark, ever.
  */
-class FfmpegExport(private val fontFile: String, private val measure: (String, Int) -> Int) {
+class FfmpegExport(private val fontFile: String, private val measure: (String, Int) -> Int, private val encoder: String = Encoders.FALLBACK) {
     data class Plan(val args: List<String>, val files: Map<String, String>)
 
     fun plan(p: Project, out: String, work: File, quality: Quality = Quality.HIGH): Plan =
-        build(p, work, pic = true, snd = true) { v, a -> listOf("-map", "[$v]", "-map", "[$a]",
-            "-c:v", "libx264", "-preset", quality.preset, "-crf", "${quality.crf}", "-pix_fmt", "yuv420p",
-            "-r", "${p.fps}", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", "-t", sec(p.length()), "-progress", "pipe:1", out) }
+        build(p, work, pic = true, snd = true) { v, a -> listOf("-map", "[$v]", "-map", "[$a]") +
+            Encoders.args(encoder, quality.bitrate(p)) +
+            listOf("-pix_fmt", "yuv420p", "-r", "${p.fps}", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart",
+                "-t", sec(p.length()), "-progress", "pipe:1", out) }
 
     /** the preview's picture: raw RGBA frames of [p]'s size on ffmpeg's output, [p.fps] a second */
     fun pictures(p: Project, work: File): Plan =
@@ -104,7 +105,11 @@ class FfmpegExport(private val fontFile: String, private val measure: (String, I
         return Plan(args, files)
     }
 
-    enum class Quality(val crf: Int, val preset: String) { DRAFT(28, "veryfast"), HIGH(19, "medium") }
+    /** bits per pixel of each frame: HIGH is about 11 Mbit/s for 1080x1920 at 30 fps (what phones record at) */
+    enum class Quality(val bitsPerPixel: Double) {
+        DRAFT(0.07), HIGH(0.18);
+        fun bitrate(p: Project): Long = (p.width.toLong() * p.height * p.fps * bitsPerPixel).toLong()
+    }
 
     companion object {
         fun sec(ms: Long) = String.format(Locale.ROOT, "%.3f", ms / 1000.0)

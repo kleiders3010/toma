@@ -32,8 +32,8 @@ class ScreenTest {
         assertEquals(0, r.code, r.out)
         return f
     }
-    private val a by lazy { make("street.mp4", "-f", "lavfi", "-i", "testsrc2=size=1080x1920:rate=30:duration=6", "-f", "lavfi", "-i", "sine=frequency=440:duration=6", "-shortest", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac") }
-    private val b by lazy { make("beach.mp4", "-f", "lavfi", "-i", "mandelbrot=size=1280x720:rate=30", "-t", "4", "-c:v", "libx264", "-pix_fmt", "yuv420p") }
+    private val a by lazy { make("street.mp4", "-f", "lavfi", "-i", "testsrc2=size=1080x1920:rate=30:duration=6", "-f", "lavfi", "-i", "sine=frequency=440:duration=6", "-shortest", "-c:v", "mpeg4", "-q:v", "3", "-pix_fmt", "yuv420p", "-c:a", "aac") }
+    private val b by lazy { make("beach.mp4", "-f", "lavfi", "-i", "mandelbrot=size=1280x720:rate=30", "-t", "4", "-c:v", "mpeg4", "-q:v", "3", "-pix_fmt", "yuv420p") }
     private val music by lazy { make("song.m4a", "-f", "lavfi", "-i", "sine=frequency=660:duration=8", "-c:a", "aac") }
     private val shots = File("build/shots").apply { mkdirs() }
 

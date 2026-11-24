@@ -13,6 +13,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
+import com.jurisgames.toma.export.Encoders
 import com.jurisgames.toma.export.FfmpegExport
 import com.jurisgames.toma.export.Runner
 import com.jurisgames.toma.model.Project
@@ -52,7 +53,9 @@ class DesktopHost(private val owner: () -> Frame?) : Host {
     val run = Runner(ffmpegDir())
     private val font = fontFile()
     private val measure = fontMeasure(font)
-    private fun exporter() = FfmpegExport(font, measure)
+    /** the H.264 encoder this computer has (tried once, in the background, when the app opens) */
+    val encoder: String by lazy { Encoders.pick(run) ?: Encoders.FALLBACK }
+    private fun exporter() = FfmpegExport(font, measure, encoder)
     private val jobs = Executors.newSingleThreadExecutor { r -> Thread(r, "toma-export").apply { isDaemon = true } }
 
     private fun choose(title: String, multiple: Boolean, ext: List<String>): List<File> {
@@ -126,7 +129,7 @@ fun main(args: Array<String>) {
     DesktopPlayer.warmUp()
     application {
         var frame: Frame? = null
-        val host = remember { DesktopHost { frame } }
+        val host = remember { DesktopHost { frame }.also { h -> Thread({ h.encoder }, "toma-encoder").apply { isDaemon = true }.start() } }
         val save = remember { Autosave(host.appFiles) }
         val editor = remember { Editor(save.read() ?: Project(), save::write) }
         Window(onCloseRequest = { host.player.stop(); exitApplication() }, title = "Toma",

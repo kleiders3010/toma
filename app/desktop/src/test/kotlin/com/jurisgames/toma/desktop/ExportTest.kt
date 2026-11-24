@@ -18,7 +18,8 @@ import kotlin.test.assertTrue
 class ExportTest {
     private val run = Runner(System.getProperty("toma.ffmpeg") ?: "")
     private val work: File = Files.createTempDirectory("toma-export").toFile()
-    private val font = listOf("C:/Windows/Fonts/arial.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf").first { File(it).exists() }
+    private val font = fontFile() // the app's own (resources/common), as shipped
+    private val encoder by lazy { com.jurisgames.toma.export.Encoders.pick(run) ?: error("no H.264 encoder works here") }
 
     private fun make(name: String, vararg args: String): String {
         val f = File(work, name).path
@@ -26,13 +27,13 @@ class ExportTest {
         assertEquals(0, r.code, r.out)
         return f
     }
-    private val a by lazy { make("a.mp4", "-f", "lavfi", "-i", "testsrc=size=1280x720:rate=30:duration=4", "-f", "lavfi", "-i", "sine=frequency=440:duration=4", "-shortest", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac") }
-    private val b by lazy { make("b.mp4", "-f", "lavfi", "-i", "testsrc2=size=640x480:rate=25:duration=3", "-c:v", "libx264", "-pix_fmt", "yuv420p") }
+    private val a by lazy { make("a.mp4", "-f", "lavfi", "-i", "testsrc=size=1280x720:rate=30:duration=4", "-f", "lavfi", "-i", "sine=frequency=440:duration=4", "-shortest", "-c:v", "mpeg4", "-q:v", "3", "-pix_fmt", "yuv420p", "-c:a", "aac") }
+    private val b by lazy { make("b.mp4", "-f", "lavfi", "-i", "testsrc2=size=640x480:rate=25:duration=3", "-c:v", "mpeg4", "-q:v", "3", "-pix_fmt", "yuv420p") }
     private val music by lazy { make("m.m4a", "-f", "lavfi", "-i", "sine=frequency=880:duration=5", "-c:a", "aac") }
 
     private fun export(p: Project, name: String): String {
         val out = File(work, name).path
-        val plan = FfmpegExport(font, fontMeasure(font)).plan(p, out, File(work, name + ".work"), FfmpegExport.Quality.DRAFT)
+        val plan = FfmpegExport(font, fontMeasure(font), encoder).plan(p, out, File(work, name + ".work"), FfmpegExport.Quality.DRAFT)
         val r = run.export(plan)
         assertEquals(0, r.code, r.out.takeLast(3000))
         return out
@@ -102,8 +103,16 @@ class ExportTest {
         assertEquals("", FfmpegExport.tempo(1.0)) // pinned: normal speed adds nothing
     }
 
+    @Test fun theShippedFfmpegHasNoGplParts() {
+        val dir = (System.getProperty("toma.ffmpeg") ?: "").replace('\\', '/')
+        if (!dir.endsWith("resources/windows")) return // another ffmpeg on purpose (-Pffmpeg)
+        val conf = run.run("ffmpeg", listOf("-hide_banner", "-buildconf")).out
+        assertTrue("--enable-gpl" !in conf && "--enable-libx264" !in conf && "--enable-nonfree" !in conf, "no GPL or non-free parts in what we ship")
+        assertNotEquals("libx264", encoder)
+    }
+
     @Test fun longTextBreaksIntoLinesInsideTheFrame() {
-        val grey = make("grey.mp4", "-f", "lavfi", "-i", "color=c=0x808080:size=1080x1920:rate=30:duration=2", "-c:v", "libx264", "-pix_fmt", "yuv420p")
+        val grey = make("grey.mp4", "-f", "lavfi", "-i", "color=c=0x808080:size=1080x1920:rate=30:duration=2", "-c:v", "mpeg4", "-q:v", "3", "-pix_fmt", "yuv420p")
         val words = "This sentence is far too long to fit on one line of a phone video, so it has to break"
         val lay = com.jurisgames.toma.model.TextFit.fit(words, 1080, (0.06 * 1920).toInt(), fontMeasure(font))
         assertTrue(lay.lines.size >= 3, "broke into ${lay.lines}")
