@@ -1,0 +1,97 @@
+package com.jurisgames.toma.export
+
+import com.jurisgames.toma.model.Project
+import java.io.File
+import java.util.Locale
+
+/**
+ * Turns a [Project] into one ffmpeg run (the desktop exporter): every clip is cut, sped up or slowed down, fitted
+ * into the frame and joined; text is drawn at its times; extra sounds are mixed under the clips' own sound.
+ * The filter graph goes in a file (no quoting on the command line) and each text in its own file (no escaping of
+ * what people type). No watermark, ever.
+ */
+class FfmpegExport(private val fontFile: String) {
+    data class Plan(val args: List<String>, val files: Map<String, String>)
+
+    fun plan(p: Project, out: String, work: File, quality: Quality = Quality.HIGH): Plan {
+        require(p.clips.isNotEmpty()) { "nothing to export" }
+        val args = mutableListOf("-hide_banner", "-y", "-nostdin")
+        val files = linkedMapOf<String, String>()
+        val g = StringBuilder()
+        val w = p.width; val h = p.height
+        val bg = "0x%06X".format(p.background)
+        // inputs: clips first, then sounds
+        p.clips.forEach { c ->
+            if (c.still) args += listOf("-loop", "1", "-framerate", "${p.fps}", "-t", sec(c.length()), "-i", c.source)
+            else args += listOf("-i", c.source)
+        }
+        p.sounds.forEach { s -> args += listOf("-i", s.source) }
+        p.clips.forEachIndexed { i, c ->
+            val cut = if (c.still) "" else "trim=start=${sec(c.sourceIn)}:end=${sec(c.sourceOut)},"
+            g.append("[$i:v]${cut}setpts=(PTS-STARTPTS)/${num(c.speed)},")
+                .append("scale=$w:$h:force_original_aspect_ratio=decrease,pad=$w:$h:(ow-iw)/2:(oh-ih)/2:color=$bg,")
+                .append("setsar=1,fps=${p.fps},format=yuv420p[v$i];\n")
+            if (c.hasAudio && !c.still) {
+                g.append("[$i:a]atrim=start=${sec(c.sourceIn)}:end=${sec(c.sourceOut)},asetpts=PTS-STARTPTS,")
+                    .append(tempo(c.speed)).append("volume=${num(c.volume)},")
+            } else {
+                g.append("anullsrc=r=48000:cl=stereo,atrim=duration=${sec(c.length())},")
+            }
+            // every piece the same length as its picture, so the join never drifts
+            g.append("aformat=sample_rates=48000:channel_layouts=stereo,apad,atrim=duration=${sec(c.length())}[a$i];\n")
+        }
+        p.clips.indices.forEach { g.append("[v$it][a$it]") }
+        g.append("concat=n=${p.clips.size}:v=1:a=1[vc][ac];\n")
+        var v = "vc"
+        p.texts.forEachIndexed { k, t ->
+            val f = File(work, "text$k.txt")
+            files[f.path] = t.text
+            val px = (t.size * h).toInt().coerceAtLeast(8)
+            val border = if (t.outline) ":borderw=${(px / 12).coerceAtLeast(1)}:bordercolor=black" else ""
+            g.append("[$v]drawtext=fontfile=${esc(fontFile)}:textfile=${esc(f.path)}:expansion=none:fontsize=$px:fontcolor=0x%06X".format(t.color))
+                .append(border)
+                .append(":x=(w*${num(t.x)})-text_w/2:y=(h*${num(t.y)})-text_h/2")
+                .append(":enable='between(t,${sec(t.start)},${sec(t.start + t.duration)})'[t$k];\n")
+            v = "t$k"
+        }
+        var a = "ac"
+        if (p.sounds.isNotEmpty()) {
+            val n = p.clips.size
+            p.sounds.forEachIndexed { k, s ->
+                val fade = if (s.fade > 0) ",afade=t=in:d=${sec(s.fade)},afade=t=out:st=${sec((s.duration - s.fade).coerceAtLeast(0))}:d=${sec(s.fade)}" else ""
+                g.append("[${n + k}:a]atrim=start=${sec(s.sourceIn)}:duration=${sec(s.duration)},asetpts=PTS-STARTPTS,")
+                    .append("aformat=sample_rates=48000:channel_layouts=stereo,volume=${num(s.volume)}$fade,")
+                    .append("adelay=${s.start}:all=1[s$k];\n")
+            }
+            g.append("[$a]")
+            p.sounds.indices.forEach { g.append("[s$it]") }
+            g.append("amix=inputs=${p.sounds.size + 1}:duration=first:normalize=0[am];\n")
+            a = "am"
+        }
+        val graph = File(work, "graph.txt")
+        files[graph.path] = g.toString().trimEnd(';', '\n')
+        args += listOf("-/filter_complex", graph.path, "-map", "[$v]", "-map", "[$a]")
+        args += listOf("-c:v", "libx264", "-preset", quality.preset, "-crf", "${quality.crf}", "-pix_fmt", "yuv420p",
+            "-r", "${p.fps}", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", "-t", sec(p.length()), out)
+        return Plan(args, files)
+    }
+
+    enum class Quality(val crf: Int, val preset: String) { DRAFT(28, "veryfast"), HIGH(19, "medium") }
+
+    companion object {
+        fun sec(ms: Long) = String.format(Locale.ROOT, "%.3f", ms / 1000.0)
+        fun num(d: Double) = String.format(Locale.ROOT, "%.4f", d).trimEnd('0').trimEnd('.')
+        /** atempo takes 0.5..2 per step: chain steps for 0.25..4 */
+        fun tempo(speed: Double): String {
+            if (speed == 1.0) return ""
+            val steps = mutableListOf<Double>()
+            var s = speed
+            while (s > 2.0) { steps += 2.0; s /= 2.0 }
+            while (s < 0.5) { steps += 0.5; s /= 0.5 }
+            steps += s
+            return steps.joinToString("") { "atempo=${num(it)}," }
+        }
+        /** a path inside the filter graph: forward slashes, colons escaped, quoted */
+        fun esc(path: String) = "'" + path.replace('\\', '/').replace(":", "\\:").replace("'", "") + "'"
+    }
+}
