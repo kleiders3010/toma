@@ -19,10 +19,10 @@ private val ES = mapOf(
     "Play" to "Reproducir", "Plays for" to "Suena durante", "Redo" to "Rehacer", "Shows for" to "Se ve durante", "Size" to "Tamaño",
     "Speed" to "Velocidad", "Split here" to "Dividir aquí", "Starts at" to "Empieza en", "Text" to "Texto",
     "That file isn't a Toma project." to "Ese archivo no es un proyecto de Toma.",
-    "Left out of this project (not files on this device):" to "Quedaron fuera del proyecto (no son archivos de este dispositivo):", "The video couldn't be made:" to "No se pudo hacer el video:",
+    "Left out of this project (not files on this device):" to "Quedaron fuera del proyecto (no son archivos de este dispositivo):",
     "Top" to "Arriba", "Undo" to "Deshacer", "Up and down" to "Vertical", "Video clip" to "Clip de video", "Video" to "Video",
-    "Volume" to "Volumen", "Watch it" to "Verlo", "Your video is ready" to "Tu video está listo", "Zoom" to "Zoom",
-    "Open a project" to "Abrir un proyecto", "Add videos or photos" to "Agregar videos o fotos", "Add music or sound" to "Agregar música o sonido",
+    "Volume" to "Volumen", "Watch it" to "Verlo", "Your video is ready" to "Tu video está listo",
+    "Open a project" to "Abrir un proyecto", "Add videos or photos" to "Agregar videos o fotos",
     "Save the video" to "Guardar el video",
     "Cancel" to "Cancelar", "Hide what's sent" to "Ocultar qué se envía", "Include technical details" to "Incluir detalles técnicos",
     "It couldn't be sent. Check your connection and try again, or write to hello@jurisgames.com." to
@@ -35,7 +35,6 @@ private val ES = mapOf(
     "Something isn't working" to "Algo no funciona", "An idea" to "Una idea", "Something else" to "Otra cosa",
     "App version, system and how videos are made on it. Never your videos, photos or their names." to
         "Versión de la app, sistema y cómo hace los videos. Nunca tus videos, fotos ni sus nombres.",
-    "Feedback" to "Comentarios",
     "My videos" to "Mis videos", "+ New video" to "+ Video nuevo", "Open a Toma file" to "Abrir un archivo de Toma", "Save a copy" to "Guardar una copia",
     "Save a copy of this project" to "Guardar una copia de este proyecto", "Nothing added yet" to "Todavía no tiene nada", "videos or photos" to "videos o fotos",
     "Open now" to "Abierto ahora", "Delete it" to "Borrarlo", "Keep" to "Dejarlo",
