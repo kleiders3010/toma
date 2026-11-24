@@ -45,5 +45,20 @@ class PhoneFitTest {
         val out = buttons.filter { it.positionInRoot.x + it.size.width > width + 0.5f || it.positionInRoot.x < -0.5f }
             .map { (it.config.getOrNull(SemanticsProperties.Text)?.joinToString() ?: "?") + " at x " + it.positionInRoot.x + " w " + it.size.width }
         assertTrue(out.isEmpty(), "buttons past the screen's edge: $out")
+        // 2026-11-24 (Papeles review U-P4, swept to every app): the Papeles Spanish store picture showed "Más grande"
+        // as "M / ás / gr / an / de" with nothing past the edge. A text on more lines than it has words had a word broken.
+        val broken = rule.onRoot().fetchSemanticsNode().let { root ->
+            fun all(n: androidx.compose.ui.semantics.SemanticsNode): List<androidx.compose.ui.semantics.SemanticsNode> = listOf(n) + n.children.flatMap(::all)
+            all(root).mapNotNull { n ->
+                val get = n.config.getOrNull(androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult)?.action ?: return@mapNotNull null
+                val res = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+                if (get(res) != true) return@mapNotNull null
+                val r = res.firstOrNull() ?: return@mapNotNull null
+                val text = r.layoutInput.text.text
+                val words = text.split(Regex("\\s+")).count { it.isNotEmpty() }
+                if (words > 0 && r.lineCount > words) "\"$text\" (${r.lineCount} lines, $words words)" else null
+            }
+        }
+        assertTrue(broken.isEmpty(), "words broken across lines: $broken")
     }
 }
