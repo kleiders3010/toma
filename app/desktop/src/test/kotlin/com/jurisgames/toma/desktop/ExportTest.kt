@@ -32,7 +32,7 @@ class ExportTest {
 
     private fun export(p: Project, name: String): String {
         val out = File(work, name).path
-        val plan = FfmpegExport(font).plan(p, out, File(work, name + ".work"), FfmpegExport.Quality.DRAFT)
+        val plan = FfmpegExport(font, fontMeasure(font)).plan(p, out, File(work, name + ".work"), FfmpegExport.Quality.DRAFT)
         val r = run.export(plan)
         assertEquals(0, r.code, r.out.takeLast(3000))
         return out
@@ -100,5 +100,18 @@ class ExportTest {
         assertEquals("atempo=2,atempo=2,", FfmpegExport.tempo(4.0)) // pinned: ffmpeg atempo takes 0.5..2 a step
         assertEquals("atempo=0.5,atempo=0.5,", FfmpegExport.tempo(0.25)) // pinned: same
         assertEquals("", FfmpegExport.tempo(1.0)) // pinned: normal speed adds nothing
+    }
+
+    @Test fun longTextBreaksIntoLinesInsideTheFrame() {
+        val grey = make("grey.mp4", "-f", "lavfi", "-i", "color=c=0x808080:size=1080x1920:rate=30:duration=2", "-c:v", "libx264", "-pix_fmt", "yuv420p")
+        val words = "This sentence is far too long to fit on one line of a phone video, so it has to break"
+        val lay = com.jurisgames.toma.model.TextFit.fit(words, 1080, (0.06 * 1920).toInt(), fontMeasure(font))
+        assertTrue(lay.lines.size >= 3, "broke into ${lay.lines}")
+        val p = Project(clips = listOf(Clip(grey, 0, 2000, hasAudio = false)), texts = listOf(TextItem(words, 0, 2000, size = 0.06)))
+        val f = frame(export(p, "long.mp4"), 1000) // 108 x 192 grey levels
+        fun column(x: Int) = (0 until 192).maxOf { y -> abs((f[y * 108 + x].toInt() and 255) - 128) }
+        // pinned: the outer 4% each side stays the plain grey (lines are at most 90% of the width, centred)
+        listOf(0, 1, 2, 3, 104, 105, 106, 107).forEach { x -> assertTrue(column(x) < 12, "column $x is touched by text: ${column(x)}") }
+        assertTrue((40..68).any { x -> column(x) > 60 }, "and the text is there in the middle")
     }
 }

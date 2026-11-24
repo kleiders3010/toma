@@ -1,6 +1,7 @@
 package com.jurisgames.toma.export
 
 import com.jurisgames.toma.model.Project
+import com.jurisgames.toma.model.TextFit
 import java.io.File
 import java.util.Locale
 
@@ -10,7 +11,7 @@ import java.util.Locale
  * The filter graph goes in a file (no quoting on the command line) and each text in its own file (no escaping of
  * what people type). No watermark, ever.
  */
-class FfmpegExport(private val fontFile: String) {
+class FfmpegExport(private val fontFile: String, private val measure: (String, Int) -> Int) {
     data class Plan(val args: List<String>, val files: Map<String, String>)
 
     fun plan(p: Project, out: String, work: File, quality: Quality = Quality.HIGH): Plan {
@@ -44,15 +45,23 @@ class FfmpegExport(private val fontFile: String) {
         g.append("concat=n=${p.clips.size}:v=1:a=1[vc][ac];\n")
         var v = "vc"
         p.texts.forEachIndexed { k, t ->
-            val f = File(work, "text$k.txt")
-            files[f.path] = t.text
-            val px = (t.size * h).toInt().coerceAtLeast(8)
+            val lay = TextFit.fit(t.text, w, (t.size * h).toInt(), measure)
+            val px = lay.px
+            val lh = px * TextFit.LINE_SPACING
+            val top = t.y * h - lay.height() / 2.0
             val border = if (t.outline) ":borderw=${(px / 12).coerceAtLeast(1)}:bordercolor=black" else ""
-            g.append("[$v]drawtext=fontfile=${esc(fontFile)}:textfile=${esc(f.path)}:expansion=none:fontsize=$px:fontcolor=0x%06X".format(t.color))
-                .append(border)
-                .append(":x=(w*${num(t.x)})-text_w/2:y=(h*${num(t.y)})-text_h/2")
-                .append(":enable='between(t,${sec(t.start)},${sec(t.start + t.duration)})'[t$k];\n")
-            v = "t$k"
+            lay.lines.forEachIndexed { j, line ->
+                if (line.isEmpty()) return@forEachIndexed
+                val f = File(work, "text${k}_$j.txt")
+                files[f.path] = line
+                val y = (top + j * lh + (lh - px) / 2).toInt()
+                val o = "t${k}_$j"
+                g.append("[$v]drawtext=fontfile=${esc(fontFile)}:textfile=${esc(f.path)}:expansion=none:fontsize=$px:fontcolor=0x%06X".format(t.color))
+                    .append(border)
+                    .append(":x=(w*${num(t.x)})-text_w/2:y=$y")
+                    .append(":enable='between(t,${sec(t.start)},${sec(t.start + t.duration)})'[$o];\n")
+                v = o
+            }
         }
         var a = "ac"
         if (p.sounds.isNotEmpty()) {
