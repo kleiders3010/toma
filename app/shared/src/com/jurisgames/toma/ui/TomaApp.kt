@@ -55,6 +55,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -90,30 +98,28 @@ fun clock(ms: Long): String {
     return "%d:%02d.%d".format(t / 600, (t / 10) % 60, t % 10)
 }
 
-/** Where the project being edited lives: one file, saved after every change, opened again at the next start. */
-class Autosave(dir: File) {
-    val file = File(dir, "current.toma")
-    // checked like any opened file (ProjectFile.readChecked), so a bad project can't break every start
-    fun read(): Project? = runCatching { require(file.length() <= ProjectFile.MAX_BYTES); ProjectFile.read(file.readText()) }.getOrNull()
-    fun write(p: Project) = runCatching {
-        file.parentFile.mkdirs()
-        val tmp = File(file.parentFile, file.name + ".part")
-        tmp.writeText(ProjectFile.write(p))
-        java.nio.file.Files.move(tmp.toPath(), file.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
-    }
-}
-
 @Composable
 @OptIn(ExperimentalLayoutApi::class)
-fun TomaApp(host: Host, editor: Editor) {
+fun TomaApp(host: Host, editor: Editor, projects: Projects? = null) {
     val scope = rememberCoroutineScope()
+    val store = projects ?: remember { Projects(host.appFiles) }
+    var showList by remember { mutableStateOf(false) }
     val p = editor.project
     var playing by remember { mutableStateOf(false) }
     var shown by remember { mutableStateOf<ImageBitmap?>(null) }
     var exporting by remember { mutableStateOf<Double?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
     var done by remember { mutableStateOf<String?>(null) }
+    var exportJob by remember { mutableStateOf(0) }
+    var failed by remember { mutableStateOf<Pair<ExportErrors.Why, String>?>(null) }
+    var details by remember { mutableStateOf(false) }
     var feedback by remember { mutableStateOf(false) }
+    var menu by remember { mutableStateOf(false) }
+    var frameDialog by remember { mutableStateOf(false) }
+    var exportSize by remember { mutableStateOf(1080) }
+    var exportAsk by remember { mutableStateOf(false) }
+    var adding by remember { mutableStateOf(false) }
+    androidx.compose.runtime.SideEffect { editor.exporting = exporting != null; editor.names = host::name }
 
     fun stop() { host.player.stop(); playing = false }
     fun play() {
@@ -131,25 +137,58 @@ fun TomaApp(host: Host, editor: Editor) {
         shown = img
     }
 
-    val newProject = { stop(); editor.load(Project()) }
+    fun probeAll(q: Project) = scope.launch(Dispatchers.IO) { (q.clips.map { it.source } + q.sounds.map { it.source }).distinct().forEach { s -> host.probe(s)?.let { editor.media[s] = it } } }
+    // every project is kept in the list: New and Open never lose the one being edited (U-M1/U-M2)
+    val newProject = { stop(); showList = false; editor.load(store.startNew()) }
+    val openListed = { f: File -> stop(); showList = false; store.open(f)?.let { q -> editor.load(q); probeAll(q) } ?: run { message = tr("That file isn't a Toma project.") }; Unit }
     val openProject = { stop(); host.pickProject { f -> f?.let { path ->
         runCatching { File(path).also { require(it.length() <= ProjectFile.MAX_BYTES) }.let { ProjectFile.readChecked(it.readText()) } }.onSuccess { r ->
-            val q = r.project
+            showList = false
+            val q = store.add(r.project) // a file handed over becomes a new project of the list
             editor.load(q)
             if (r.leftOut > 0) message = tr("Left out of this project (not files on this device):") + " ${r.leftOut}"
-            scope.launch(Dispatchers.IO) { (q.clips.map { it.source } + q.sounds.map { it.source }).distinct().forEach { s -> host.probe(s)?.let { editor.media[s] = it } } }
+            probeAll(q)
         }.onFailure { message = tr("That file isn't a Toma project.") }
     } } }
-    val exportVideo = {
+    val saveCopy = {
         stop()
+        host.saveCopy("toma-${java.text.SimpleDateFormat("yyyy-MM-dd-HHmm").format(java.util.Date())}.toma", ProjectFile.write(p)) { ok ->
+            if (ok == true) message = tr(SAVED_COPY)
+            else if (ok == false) message = tr("It couldn't be saved there. Try another folder.")
+        }
+    }
+    val exportVideo = {
+        stop(); exportAsk = false
         host.pickExport("toma-video.mp4") { out -> out ?: return@pickExport
             exporting = 0.0
-            host.export(p, out, high = true, progress = { exporting = it }) { err ->
+            val me = ++exportJob
+            // 720p: the same video with a long side of 1280 (texts are sized by the frame, so they scale with it)
+            val q = if (exportSize == 720) p.scaledTo(1280) else p
+            host.export(q, out, high = true, progress = { if (me == exportJob) exporting = it }) { err ->
+                if (me != exportJob) return@export // cancelled: the person already has the editor back
                 exporting = null
-                if (err == null) done = out else message = tr("The video couldn't be made:") + "\n" + err.takeLast(600)
+                if (err == null) { done = out; AppInfo.lastExportError = "" }
+                else ExportErrors.why(err).let { w -> AppInfo.lastExportError = w.key; failed = w to err.takeLast(600) }
             }
         }
     }
+    val cancelExport = { exportJob++; host.cancelExport(); exporting = null }
+    fun addPicked(paths: List<String>, sounds: Boolean) {
+        if (paths.isEmpty()) return
+        adding = true
+        scope.launch {
+            val read = withContext(Dispatchers.IO) { paths.map { it to host.probe(it) } }
+            adding = false
+            val ok = read.mapNotNull { it.second }
+            if (sounds) editor.addSounds(ok) else editor.addMedia(ok)
+            val bad = read.filter { it.second == null }.map { host.name(it.first) }
+            if (bad.isNotEmpty()) message = tr("This device can't read these, so they weren't added:") + "\n" + bad.joinToString("\n")
+        }
+    }
+    val addMedia = { stop(); host.pickMedia { addPicked(it, sounds = false) } }
+    val addSounds = { stop(); host.pickSounds { addPicked(it, sounds = true) } }
+    /** a button that needs a clip says so instead of doing nothing (U-M15, APP-RULES 212) */
+    fun needsClip(go: () -> Unit) { if (p.clips.isEmpty()) message = tr("Add a video or photo first.") else go() }
     val ratios: @Composable () -> Unit = {
         Project.RATIOS.forEach { (name, wh) ->
             FilterChip(selected = p.width == wh.first && p.height == wh.second, onClick = { editor.change { it.copy(width = wh.first, height = wh.second) } }, label = { Text(name) })
@@ -160,11 +199,11 @@ fun TomaApp(host: Host, editor: Editor) {
         TextButton(onClick = { stop(); feedback = true }, modifier = Modifier.testTag("feedbackMenu")) { Text(tr("Send feedback")) }
     }
     val exportButton: @Composable () -> Unit = {
-        Button(onClick = exportVideo, enabled = p.clips.isNotEmpty() && exporting == null) { Text(tr("Export video")) }
+        Button(onClick = { needsClip { stop(); exportAsk = true } }, enabled = exporting == null, modifier = Modifier.testTag("export")) { Text(tr("Export video")) }
     }
     val preview: @Composable (Modifier) -> Unit = { m ->
-        Box(m, contentAlignment = Alignment.Center) {
-            Box(Modifier.aspectRatio(p.width.toFloat() / p.height).background(Color(0xFF000000 or p.background.toLong())).border(1.dp, Color(0x33FFFFFF)),
+        Box(m.testTag("previewArea"), contentAlignment = Alignment.Center) {
+            Box(Modifier.aspectRatio(p.width.toFloat() / p.height).testTag("preview").background(Color(0xFF000000 or p.background.toLong())).border(1.dp, Color(0x33FFFFFF)),
                 contentAlignment = Alignment.Center) {
                 val surface = host.surfaceView
                 if (surface != null && p.clips.isNotEmpty()) {
@@ -172,10 +211,22 @@ fun TomaApp(host: Host, editor: Editor) {
                     val over = remember(p, editor.playhead / 100) { host.textOver(p, editor.playhead, PREVIEW) }
                     over?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }
                 } else shown?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }
+                (editor.pick as? Pick.TextAt)?.let { k ->
+                    // over the video (a phone's video view is not Compose): the finger places the picked text, a drag moves it
+                    fun place(x: Float, y: Float, w: Int, h: Int, merge: Boolean) =
+                        editor.setText(k.i, merge) { it.copy(x = (x / w).toDouble().coerceIn(0.0, 1.0), y = (y / h).toDouble().coerceIn(0.0, 1.0)) }
+                    Box(Modifier.matchParentSize().testTag("placeText")
+                        .pointerInput(k.i) { detectTapGestures { o -> place(o.x, o.y, size.width, size.height, false); editor.endDrag() } }
+                        .pointerInput(k.i) {
+                            var at = androidx.compose.ui.geometry.Offset.Zero
+                            detectDragGestures(onDragStart = { o -> at = o; place(o.x, o.y, size.width, size.height, true) },
+                                onDragEnd = editor::endDrag, onDragCancel = editor::endDrag) { ch, d -> ch.consume(); at += d; place(at.x, at.y, size.width, size.height, true) }
+                        })
+                }
                 if (p.clips.isEmpty()) Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(16.dp)) {
                     Text(tr("Add videos or photos to start"), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                     Spacer(Modifier.height(8.dp))
-                    Button(onClick = { addMedia(host, editor, scope) }) { Text(tr("+ Video or photo")) }
+                    Button(onClick = addMedia) { Text(tr("+ Video or photo")) }
                 }
             }
         }
@@ -184,30 +235,50 @@ fun TomaApp(host: Host, editor: Editor) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally), verticalArrangement = Arrangement.spacedBy(4.dp),
             itemVerticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
             Button(onClick = { if (playing) stop() else play() }, enabled = p.clips.isNotEmpty(), contentPadding = Tight) { Text(if (playing) tr("Pause") else tr("Play")) }
+            val frameMs = 1000L / p.fps
+            TextButton(onClick = { stop(); editor.playhead = (editor.playhead - frameMs).coerceAtLeast(0) }, enabled = p.clips.isNotEmpty(), contentPadding = Tight,
+                modifier = Modifier.semantics { contentDescription = tr("Back one frame") }) { Text("‹ 1") }
             Text("${clock(editor.playhead)} / ${clock(p.length())}", fontSize = 15.sp)
-            OutlinedButton(onClick = { stop(); editor.split() }, enabled = p.at(editor.playhead) != null, contentPadding = Tight) { Text(tr("Split here")) }
-            OutlinedButton(onClick = { stop(); editor.deletePicked() }, enabled = editor.pick != null, contentPadding = Tight) { Text(tr("Delete")) }
+            TextButton(onClick = { stop(); editor.playhead = (editor.playhead + frameMs).coerceAtMost(maxOf(0, p.length() - 1)) }, enabled = p.clips.isNotEmpty(), contentPadding = Tight,
+                modifier = Modifier.semantics { contentDescription = tr("Forward one frame") }) { Text("1 ›") }
+            OutlinedButton(onClick = { needsClip { stop(); editor.split() } }, contentPadding = Tight) { Text(tr("Split here")) }
+            // zoom: smaller / bigger (U-M18's alternative to a pinch); here, so the timeline needs no row of its own
+            TextButton(onClick = { editor.zoom = (editor.zoom / 1.5f).coerceAtLeast(0.01f) }, enabled = editor.zoom > 0.011f, contentPadding = Tight,
+                modifier = Modifier.testTag("zoomOut").semantics { contentDescription = tr("Zoom out") }) { Text("−") }
+            TextButton(onClick = { editor.zoom = (editor.zoom * 1.5f).coerceAtMost(0.4f) }, enabled = editor.zoom < 0.39f, contentPadding = Tight,
+                modifier = Modifier.testTag("zoomIn").semantics { contentDescription = tr("Zoom in") }) { Text("+") }
+            deleteLabel(editor.pick)?.let { label -> OutlinedButton(onClick = { stop(); editor.deletePicked() }, contentPadding = Tight, modifier = Modifier.testTag("delete")) { Text(label) } }
         }
     }
     val addRow: @Composable () -> Unit = {
-        FlowRow(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            OutlinedButton(onClick = { stop(); addMedia(host, editor, scope) }, contentPadding = Tight) { Text(tr("+ Video or photo")) }
-            OutlinedButton(onClick = { stop(); editor.addText() }, enabled = p.clips.isNotEmpty(), contentPadding = Tight) { Text(tr("+ Text")) }
-            OutlinedButton(onClick = { stop(); host.pickSounds { l -> scope.launch { editor.addSounds(withContext(Dispatchers.IO) { l.mapNotNull(host::probe) }) } } },
-                enabled = p.clips.isNotEmpty(), contentPadding = Tight) { Text(tr("+ Music or sound")) }
+        FlowRow(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp),
+            itemVerticalAlignment = Alignment.CenterVertically) {
+            OutlinedButton(onClick = addMedia, enabled = !adding, contentPadding = Tight, modifier = Modifier.testTag("addMedia")) { Text(if (adding) tr("Adding...") else tr("+ Video or photo")) }
+            OutlinedButton(onClick = { needsClip { stop(); editor.addText() } }, contentPadding = Tight, modifier = Modifier.testTag("addText")) { Text(tr("+ Text")) }
+            OutlinedButton(onClick = { needsClip { addSounds() } }, enabled = !adding, contentPadding = Tight, modifier = Modifier.testTag("addSound")) { Text(tr("+ Music or sound")) }
+        }
+    }
+    val menuButton: @Composable () -> Unit = {
+        // the phone's less used actions, so the video gets the room (U-M7)
+        Box {
+            TextButton(onClick = { stop(); menu = true }, modifier = Modifier.testTag("menu").semantics { contentDescription = tr("More") }) { Text("⋮", fontSize = 20.sp) }
+            androidx.compose.material3.DropdownMenu(menu, { menu = false }) {
+                androidx.compose.material3.DropdownMenuItem(text = { Text(tr("My videos")) }, onClick = { menu = false; showList = true }, modifier = Modifier.testTag("myVideos"))
+                androidx.compose.material3.DropdownMenuItem(text = { Text(tr("Frame shape and background")) }, onClick = { menu = false; frameDialog = true }, modifier = Modifier.testTag("frameMenu"))
+                androidx.compose.material3.DropdownMenuItem(text = { Text(tr("Send feedback")) }, onClick = { menu = false; feedback = true }, modifier = Modifier.testTag("feedbackMenu"))
+            }
         }
     }
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val panelMax = maxHeight * 0.3f
+        val panelMax = maxHeight * 0.24f // the picked thing's panel on a phone: the video keeps the room (rule 211)
         if (maxWidth >= 900.dp) {
             // wide (a computer): preview and the picked thing's panel side by side, the timeline under both
             Column(Modifier.fillMaxSize()) {
                 Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("Toma", style = MaterialTheme.typography.titleLarge, color = Accent)
                     Spacer(Modifier.width(8.dp))
-                    OutlinedButton(onClick = newProject) { Text(tr("New")) }
-                    OutlinedButton(onClick = openProject) { Text(tr("Open")) }
+                    OutlinedButton(onClick = { stop(); showList = true }, modifier = Modifier.testTag("myVideos")) { Text(tr("My videos")) }
                     TextButton(onClick = editor::undo, enabled = editor.canUndo) { Text(tr("Undo")) }
                     TextButton(onClick = editor::redo, enabled = editor.canRedo) { Text(tr("Redo")) }
                     feedbackButton()
@@ -230,31 +301,25 @@ fun TomaApp(host: Host, editor: Editor) {
                 Timeline(host, editor, onSeek = { stop(); editor.playhead = it })
             }
         } else {
-            // narrow (a phone): everything in one column; the picked thing's panel under the timeline
+            // narrow (a phone): one column. The video gets the room (U-M7, APP-RULES 211): the less used actions are in the
+            // ⋮ menu, and the picked thing's panel takes the add buttons' place only while something is picked
             Column(Modifier.fillMaxSize()) {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Toma", style = MaterialTheme.typography.titleLarge, color = Accent)
-                    TextButton(onClick = editor::undo, enabled = editor.canUndo) { Text(tr("Undo")) }
-                    TextButton(onClick = editor::redo, enabled = editor.canRedo) { Text(tr("Redo")) }
+                Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = editor::undo, enabled = editor.canUndo, contentPadding = Tight) { Text(tr("Undo")) }
+                    TextButton(onClick = editor::redo, enabled = editor.canRedo, contentPadding = Tight) { Text(tr("Redo")) }
                     Spacer(Modifier.weight(1f))
-                    exportButton()
-                }
-                // wraps instead of scrolling: nothing hides past a small phone's edge (PhoneFitTest)
-                FlowRow(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    itemVerticalAlignment = Alignment.CenterVertically) {
-                    OutlinedButton(onClick = newProject, contentPadding = Tight) { Text(tr("New")) }
-                    OutlinedButton(onClick = openProject, contentPadding = Tight) { Text(tr("Open")) }
-                    ratios()
-                    feedbackButton()
+                    menuButton()
+                    Button(onClick = { needsClip { stop(); exportAsk = true } }, enabled = exporting == null, contentPadding = Tight, modifier = Modifier.testTag("export")) { Text(tr("Export")) }
                 }
                 Column(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     preview(Modifier.weight(1f).fillMaxWidth())
                     controls()
                 }
-                addRow()
-                Timeline(host, editor, onSeek = { stop(); editor.playhead = it })
-                Column(Modifier.fillMaxWidth().heightIn(max = panelMax).background(Color(0xFF1C1C1E)).verticalScroll(rememberScrollState()).padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (editor.pick == null) addRow()
+                Timeline(host, editor, phone = true, onSeek = { stop(); editor.playhead = it })
+                if (editor.pick != null) Column(Modifier.fillMaxWidth().heightIn(max = panelMax).background(Color(0xFF1C1C1E)).verticalScroll(rememberScrollState())
+                    .padding(horizontal = 12.dp, vertical = 6.dp).testTag("panel"), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    TextButton(onClick = { editor.pick = null }, modifier = Modifier.align(Alignment.End).testTag("panelDone")) { Text(tr("Done")) }
                     Inspector(editor, keys = false)
                 }
             }
@@ -262,19 +327,114 @@ fun TomaApp(host: Host, editor: Editor) {
     }
 
     exporting?.let { k ->
-        AlertDialog(onDismissRequest = {}, confirmButton = {}, title = { Text(tr("Making the video")) }, text = {
-            Column { LinearProgressIndicator(progress = { k.toFloat() }, modifier = Modifier.fillMaxWidth()); Spacer(Modifier.height(8.dp)); Text("${(k * 100).roundToInt()}%") }
-        })
+        // never a dialog without a way out: Cancel stops the export and deletes its half-made file (U-M3, APP-RULES 205)
+        AlertDialog(onDismissRequest = {}, title = { Text(tr("Making the video")) }, modifier = Modifier.testTag("exporting"),
+            confirmButton = { TextButton(onClick = cancelExport, modifier = Modifier.testTag("cancelExport")) { Text(tr("Cancel")) } },
+            text = {
+                Column {
+                    if (k <= 0.0) LinearProgressIndicator(modifier = Modifier.fillMaxWidth()) // the engine hasn't said how far it is yet
+                    else LinearProgressIndicator(progress = { k.toFloat() }, modifier = Modifier.fillMaxWidth())
+                    Spacer(Modifier.height(8.dp))
+                    Text(if (k <= 0.0) tr("Starting...") else "${(k * 100).roundToInt()}%")
+                    Spacer(Modifier.height(8.dp))
+                    Text(tr("Keep Toma open until it's done."), fontSize = 13.sp, color = Color.LightGray)
+                }
+            })
     }
     done?.let { out ->
-        AlertDialog(onDismissRequest = { done = null }, title = { Text(tr("Your video is ready")) }, text = { Text(out) },
-            confirmButton = { Button(onClick = { host.open(out); done = null }) { Text(tr("Watch it")) } },
-            dismissButton = { TextButton(onClick = { done = null }) { Text(tr("Close")) } })
+        // where it is in the person's words, and what they came for: Share (a phone) / Show in folder (a computer) (U-M6)
+        AlertDialog(onDismissRequest = { done = null }, title = { Text(tr("Your video is ready")) }, modifier = Modifier.testTag("ready"),
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(tr("Saved") + ": " + host.whereSaved(out))
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        if (host.canShare) Button(onClick = { host.share(out) }, modifier = Modifier.testTag("share")) { Text(tr("Share")) }
+                        OutlinedButton(onClick = { host.open(out) }) { Text(tr("Watch it")) }
+                        if (host.canShowInFolder) OutlinedButton(onClick = { host.showInFolder(out) }) { Text(tr("Show in folder")) }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { done = null }) { Text(tr("Close")) } })
     }
+    failed?.let { (why, raw) ->
+        // plain words and what to do; the engine's own text only behind "Technical details" (U-M5)
+        AlertDialog(onDismissRequest = { failed = null; details = false }, title = { Text(tr("The video couldn't be made")) }, modifier = Modifier.testTag("failed"),
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(tr(why.words))
+                    TextButton(onClick = { details = !details }) { Text(if (details) tr("Hide technical details") else tr("Technical details")) }
+                    if (details) Text(raw, fontSize = 11.sp, color = Color.Gray)
+                }
+            },
+            dismissButton = { TextButton(onClick = { failed = null; details = false; stop(); feedback = true }) { Text(tr("Send feedback")) } },
+            confirmButton = { TextButton(onClick = { failed = null; details = false }) { Text(tr("OK")) } })
+    }
+    if (exportAsk) AlertDialog(onDismissRequest = { exportAsk = false }, title = { Text(tr("Export video")) }, modifier = Modifier.testTag("exportAsk"),
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(tr("Size"))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(720 to "720p", 1080 to "1080p").forEach { (v, n) -> FilterChip(exportSize == v, { exportSize = v }, label = { Text(n) }, modifier = Modifier.testTag("size$v")) }
+                }
+                Text(if (exportSize == 720) tr("A smaller file: quick to send on WhatsApp.") else tr("Sharp on any phone or computer."), fontSize = 13.sp, color = Color.LightGray)
+            }
+        },
+        dismissButton = { TextButton(onClick = { exportAsk = false }) { Text(tr("Cancel")) } },
+        confirmButton = { Button(onClick = exportVideo, modifier = Modifier.testTag("exportGo")) { Text(tr("Export")) } })
+    if (frameDialog) AlertDialog(onDismissRequest = { frameDialog = false }, title = { Text(tr("Frame shape and background")) },
+        text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) { ratios() }; Inspector(editor, keys = false, settingsOnly = true) } },
+        confirmButton = { TextButton(onClick = { frameDialog = false }) { Text(tr("Close")) } })
+    if (showList) ProjectsDialog(host, store, editor, onNew = newProject, onOpen = openListed, onOpenFile = openProject, onCopy = saveCopy, onClose = { showList = false })
     if (feedback) FeedbackDialog(onSent = { feedback = false; message = tr("Thanks! It was sent.") }, onClose = { feedback = false })
     message?.let { m ->
         AlertDialog(onDismissRequest = { message = null }, text = { Text(m) }, confirmButton = { TextButton(onClick = { message = null }) { Text(tr("OK")) } })
     }
+}
+
+const val SAVED_COPY = "Saved. Open it with \"Open a Toma file\" on this or another device; the videos and photos it uses must be there too."
+
+/** "My videos": every project, newest first, with a new one, a .toma file and a copy of the open one */
+@Composable
+@OptIn(ExperimentalLayoutApi::class)
+private fun ProjectsDialog(host: Host, store: Projects, editor: Editor, onNew: () -> Unit, onOpen: (File) -> Unit, onOpenFile: () -> Unit, onCopy: () -> Unit, onClose: () -> Unit) {
+    var entries by remember { mutableStateOf(store.list()) }
+    var asking by remember { mutableStateOf<File?>(null) }
+    val thumbs = remember { mutableStateMapOf<File, ImageBitmap?>() }
+    AlertDialog(onDismissRequest = onClose, title = { Text(tr("My videos")) }, modifier = Modifier.testTag("projectList"),
+        confirmButton = { TextButton(onClick = onClose) { Text(tr("Close")) } },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = onNew, modifier = Modifier.fillMaxWidth().testTag("newVideo")) { Text(tr("+ New video")) }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    OutlinedButton(onClick = onOpenFile, contentPadding = Tight) { Text(tr("Open a Toma file")) }
+                    OutlinedButton(onClick = onCopy, enabled = !editor.project.empty(), contentPadding = Tight) { Text(tr("Save a copy")) }
+                }
+                entries.forEach { e ->
+                    val q = e.project
+                    val now = e.file == store.current
+                    q.clips.firstOrNull()?.let { c -> LaunchedEffect(e.file) { if (e.file !in thumbs) thumbs[e.file] = withContext(ThumbLane) { host.thumb(c.source, c.sourceIn, c.still, 120) } } }
+                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(if (now) Color(0x33FF7A45) else Color(0xFF2C2C2E))
+                        .clickable(enabled = !now) { onOpen(e.file) }.padding(8.dp).testTag("project"), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Box(Modifier.size(56.dp).clip(RoundedCornerShape(6.dp)).background(ClipColor)) {
+                            thumbs[e.file]?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
+                        }
+                        Column(Modifier.weight(1f)) {
+                            Text(java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT).format(java.util.Date(e.modified)), fontSize = 14.sp)
+                            Text(if (q.empty()) tr("Nothing added yet") else "${q.clips.size} ${tr("videos or photos")}, ${clock(q.length()).substringBeforeLast('.')}", fontSize = 12.sp, color = Color.LightGray)
+                            if (now) Text(tr("Open now"), fontSize = 12.sp, color = Accent)
+                        }
+                        if (!now) {
+                            if (asking == e.file) Column {
+                                TextButton(onClick = { store.delete(e.file); asking = null; entries = store.list() }) { Text(tr("Delete it")) }
+                                TextButton(onClick = { asking = null }) { Text(tr("Keep")) }
+                            } else TextButton(onClick = { asking = e.file }) { Text(tr("Delete")) }
+                        }
+                    }
+                }
+                Text(tr("Every video you make here is kept and saved as you go. Deleting one never deletes the videos you exported."), fontSize = 12.sp, color = Color.Gray)
+            }
+        })
 }
 
 /** timeline pictures are made one at a time, so they never hold up the preview's frame */
@@ -287,34 +447,72 @@ private val Tight = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
 /** how big the preview frame is drawn (its longer side, pixels) */
 const val PREVIEW = 720
 
-private fun addMedia(host: Host, editor: Editor, scope: kotlinx.coroutines.CoroutineScope) =
-    host.pickMedia { l -> scope.launch { editor.addMedia(withContext(Dispatchers.IO) { l.mapNotNull(host::probe) }) } }
+/** what Delete deletes, by what is picked (U-M17); null: nothing picked, no Delete */
+fun deleteLabel(k: Pick?): String? = when (k) {
+    is Pick.ClipAt -> tr("Delete clip")
+    is Pick.TextAt -> tr("Delete text")
+    is Pick.SoundAt -> tr("Delete sound")
+    null -> null
+}
+
+/** the colours' names, for TalkBack (same order as COLORS) */
+val COLOR_NAMES = listOf("White", "Black", "Yellow", "Red", "Green", "Blue", "Purple", "Orange")
+
+/** a colour choice: a 48 dp target around the dot, named, a radio button to TalkBack (U-M11/U-M12, APP-RULES 140/209) */
+@Composable
+private fun Swatch(col: Int, selected: Boolean, onPick: () -> Unit) {
+    Box(Modifier.size(48.dp).selectable(selected, role = Role.RadioButton, onClick = onPick)
+        .semantics { contentDescription = tr(COLOR_NAMES[COLORS.indexOf(col).coerceAtLeast(0)]) }.testTag("color-$col"), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(28.dp).clip(CircleShape).background(Color(0xFF000000 or col.toLong()))
+            .border(if (selected) 3.dp else 1.dp, if (selected) Accent else Color.Gray, CircleShape))
+    }
+}
 
 @Composable
-private fun Timeline(host: Host, editor: Editor, onSeek: (Long) -> Unit) {
+private fun Timeline(host: Host, editor: Editor, phone: Boolean = false, onSeek: (Long) -> Unit) {
     val p = editor.project
-    var zoom by remember { mutableStateOf(0.08f) } // dp per ms
+    val zoom = editor.zoom // dp per ms
     val total = maxOf(p.length(), 1000L)
     val widthDp = (total * zoom).dp + 200.dp
     val thumbs = remember { mutableStateMapOf<String, ImageBitmap?>() }
     val density = LocalDensity.current
-    Column(Modifier.fillMaxWidth().padding(8.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(tr("Zoom"), fontSize = 12.sp)
-            Slider(zoom, { zoom = it }, valueRange = 0.01f..0.4f, modifier = Modifier.width(180.dp))
-        }
-        Box(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
-            Box(Modifier.width(widthDp).pointerInput(zoom, total) {
-                detectTapGestures { o -> onSeek((o.x / density.density / zoom).toLong().coerceIn(0, maxOf(0, p.length() - 1))) }
+    val scroll = rememberScrollState()
+    // the playhead stays in view: while playing, and after a seek that moved it out of view (U-M10, APP-RULES 213)
+    LaunchedEffect(editor.playhead, zoom) {
+        val x = with(density) { (editor.playhead * zoom).dp.toPx() }.toInt()
+        val view = scroll.viewportSize
+        if (view > 0 && (x < scroll.value || x > scroll.value + view * 0.85)) scroll.scrollTo((x - view / 4).coerceAtLeast(0))
+    }
+    Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp)) {
+        Box(Modifier.fillMaxWidth().horizontalScroll(scroll)) {
+            Box(Modifier.width(widthDp).height((Lanes.BOTTOM + 2).dp).testTag("timeline").pointerInput(zoom, total) {
+                // a tap anywhere seeks to the finger, and on a clip, text or sound also picks it (U-M4, APP-RULES 210)
+                detectTapGestures { o ->
+                    val q = editor.project
+                    val ms = (o.x / density.density / zoom).toLong().coerceIn(0, maxOf(0, q.length() - 1))
+                    val y = o.y / density.density
+                    val under: Pick? = when {
+                        y >= Lanes.CLIPS_TOP && y < Lanes.CLIPS_TOP + Lanes.CLIPS_H -> q.at(ms)?.let { Pick.ClipAt(it.first) }
+                        y >= Lanes.TEXT_TOP && y < Lanes.TEXT_TOP + Lanes.LANE_H ->
+                            q.texts.indices.lastOrNull { i -> ms in q.texts[i].start until q.texts[i].start + q.texts[i].duration }?.let { Pick.TextAt(it) }
+                        y >= Lanes.SOUND_TOP && y < Lanes.SOUND_TOP + Lanes.LANE_H ->
+                            q.sounds.indices.lastOrNull { i -> ms in q.sounds[i].start until q.sounds[i].start + q.sounds[i].duration }?.let { Pick.SoundAt(it) }
+                        else -> null
+                    }
+                    if (under != null) editor.pick = under
+                    onSeek(ms)
+                }
             }) {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    // the ruler
-                    Box(Modifier.height(16.dp).width(widthDp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(Lanes.GAP.dp)) {
+                    // the ruler: dragging along it moves the playhead (scrubbing)
+                    Box(Modifier.height(Lanes.RULER_H.dp).width(widthDp).testTag("ruler").pointerInput(zoom) {
+                        detectDragGestures { ch, _ -> ch.consume(); onSeek((ch.position.x / density.density / zoom).toLong().coerceIn(0, maxOf(0, editor.project.length() - 1))) }
+                    }) {
                         val step = listOf(500L, 1000L, 2000L, 5000L, 10000L, 30000L, 60000L).first { it * zoom >= 60 }
                         for (t in 0..total step step) Text(clock(t).substringBeforeLast('.'), fontSize = 10.sp, color = Color.Gray, modifier = Modifier.offset(x = (t * zoom).dp))
                     }
                     // clips
-                    Box(Modifier.height(56.dp).width(widthDp)) {
+                    Box(Modifier.height(Lanes.CLIPS_H.dp).width(widthDp)) {
                         val starts = p.starts()
                         p.clips.forEachIndexed { i, c ->
                             val picked = editor.pick == Pick.ClipAt(i)
@@ -326,7 +524,10 @@ private fun Timeline(host: Host, editor: Editor, onSeek: (Long) -> Unit) {
                             Box(Modifier.offset(x = (starts[i] * zoom).dp).width(maxOf(4f, c.length() * zoom - 2).dp).fillMaxHeight()
                                 .clip(RoundedCornerShape(6.dp)).background(ClipColor)
                                 .border(if (picked) 2.dp else 0.dp, if (picked) Accent else Color.Transparent, RoundedCornerShape(6.dp))
-                                .clickable { editor.pick = Pick.ClipAt(i); onSeek(starts[i]) }) {
+                                // TalkBack's tap (no pointer handler: a finger's tap reaches the timeline, which seeks to it)
+                                .semantics { role = Role.Button; selected = picked
+                                    contentDescription = tr("Clip") + " ${i + 1}, " + (if (c.still) tr("Photo") else tr("Video clip")) + ", " + clock(c.length())
+                                    onClick { editor.pick = Pick.ClipAt(i); onSeek(starts[i]); true } }) {
                                 Row(Modifier.fillMaxSize()) {
                                     for (t in 0 until tiles) thumbs[keys[t * frames / tiles].first]?.let { Image(it, null, Modifier.fillMaxHeight().aspectRatio(1f), contentScale = ContentScale.Crop) }
                                 }
@@ -336,30 +537,48 @@ private fun Timeline(host: Host, editor: Editor, onSeek: (Long) -> Unit) {
                         }
                     }
                     // text
-                    Lane(widthDp, p.texts.mapIndexed { i, t -> Bar(t.start, t.duration, t.text, editor.pick == Pick.TextAt(i)) }, TextColor, zoom,
+                    Lane(widthDp, p.texts.mapIndexed { i, t -> Bar(t.start, t.duration, t.text, editor.pick == Pick.TextAt(i)) }, TextColor, zoom, tr("Text"),
                         onPick = { i -> editor.pick = Pick.TextAt(i); onSeek(p.texts[i].start) },
                         onDrag = { i, ms -> editor.setText(i, merge = true) { it.copy(start = (it.start + ms).coerceIn(0, maxOf(0, editor.project.length() - 100))) } },
                         onDragEnd = editor::endDrag)
                     // sound
-                    Lane(widthDp, p.sounds.mapIndexed { i, s -> Bar(s.start, s.duration, File(s.source).name, editor.pick == Pick.SoundAt(i)) }, SoundColor, zoom,
+                    Lane(widthDp, p.sounds.mapIndexed { i, s -> Bar(s.start, s.duration, host.name(s.source), editor.pick == Pick.SoundAt(i)) }, SoundColor, zoom, tr("Music or sound"),
                         onPick = { i -> editor.pick = Pick.SoundAt(i) },
                         onDrag = { i, ms -> editor.setSound(i, merge = true) { it.copy(start = (it.start + ms).coerceIn(0, maxOf(0, editor.project.length() - 100))) } },
                         onDragEnd = editor::endDrag)
                 }
                 // the playhead
-                Box(Modifier.offset(x = (editor.playhead * zoom).dp).width(2.dp).height(150.dp).background(Accent))
-                Box(Modifier.offset { IntOffset(((editor.playhead * zoom - 5) * density.density).toInt(), 0) }.size(12.dp).clip(CircleShape).background(Accent))
+                Box(Modifier.offset(x = (editor.playhead * zoom).dp).width(2.dp).height(Lanes.BOTTOM.dp).background(Accent))
+                // its knob can be dragged (a wide touch area around the 12 dp dot)
+                Box(Modifier.offset { IntOffset(((editor.playhead * zoom - 18) * density.density).toInt(), 0) }.size(36.dp, Lanes.RULER_H.dp).testTag("playhead")
+                    .pointerInput(zoom) {
+                        detectDragGestures { ch, d -> ch.consume(); onSeek((editor.playhead + (d.x / density.density / zoom).toLong()).coerceIn(0, maxOf(0, editor.project.length() - 1))) }
+                    }, contentAlignment = Alignment.TopCenter) {
+                    Box(Modifier.size(12.dp).clip(CircleShape).background(Accent))
+                }
             }
         }
     }
 }
 
+/** the timeline's rows, top to bottom (dp): the tap on the timeline finds what is under the finger from these */
+private object Lanes {
+    const val RULER_H = 24f
+    const val GAP = 4f
+    const val CLIPS_TOP = RULER_H + GAP
+    const val CLIPS_H = 56f
+    const val TEXT_TOP = CLIPS_TOP + CLIPS_H + GAP
+    const val LANE_H = 36f
+    const val SOUND_TOP = TEXT_TOP + LANE_H + GAP
+    const val BOTTOM = SOUND_TOP + LANE_H
+}
+
 private data class Bar(val start: Long, val length: Long, val label: String, val picked: Boolean)
 
 @Composable
-private fun Lane(widthDp: androidx.compose.ui.unit.Dp, bars: List<Bar>, color: Color, zoom: Float, onPick: (Int) -> Unit, onDrag: (Int, Long) -> Unit, onDragEnd: () -> Unit) {
+private fun Lane(widthDp: androidx.compose.ui.unit.Dp, bars: List<Bar>, color: Color, zoom: Float, kind: String, onPick: (Int) -> Unit, onDrag: (Int, Long) -> Unit, onDragEnd: () -> Unit) {
     val density = LocalDensity.current
-    Box(Modifier.height(26.dp).width(widthDp)) {
+    Box(Modifier.height(Lanes.LANE_H.dp).width(widthDp)) {
         bars.forEachIndexed { i, b ->
             Box(Modifier.offset(x = (b.start * zoom).dp).width(maxOf(6f, b.length * zoom).dp).fillMaxHeight()
                 .clip(RoundedCornerShape(5.dp)).background(color)
@@ -369,12 +588,15 @@ private fun Lane(widthDp: androidx.compose.ui.unit.Dp, bars: List<Bar>, color: C
                         ch.consume(); onDrag(i, (d.x / density.density / zoom).toLong())
                     }
                 }
-                .clickable { onPick(i) }) {
+                .semantics { role = Role.Button; selected = b.picked; contentDescription = "$kind: ${b.label}, ${clock(b.start)}"; onClick { onPick(i); true } }) {
                 Text(b.label, fontSize = 11.sp, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 4.dp).align(Alignment.CenterStart))
             }
         }
     }
 }
+
+/** a text's size in words, not a bare number (U-M26) */
+fun sizeWords(v: Double): String = tr(when { v < 0.045 -> "Small"; v < 0.075 -> "Medium"; v < 0.12 -> "Large"; else -> "Very large" })
 
 fun num(d: Double) = String.format(java.util.Locale.ROOT, "%.2f", d).trimEnd('0').trimEnd('.')
 
@@ -382,19 +604,20 @@ fun num(d: Double) = String.format(java.util.Locale.ROOT, "%.2f", d).trimEnd('0'
 private fun Labeled(label: String, value: String, v: Float, range: ClosedFloatingPointRange<Float>, steps: Int = 0, onChange: (Float) -> Unit, onEnd: () -> Unit) {
     Column {
         Row { Text(label, fontSize = 13.sp, modifier = Modifier.weight(1f)); Text(value, fontSize = 13.sp, color = Color.LightGray) }
-        Slider(v, onChange, valueRange = range, steps = steps, onValueChangeFinished = onEnd)
+        Slider(v, onChange, valueRange = range, steps = steps, onValueChangeFinished = onEnd,
+            modifier = Modifier.semantics { contentDescription = label; stateDescription = value })
     }
 }
 
 @Composable
-private fun Inspector(editor: Editor, keys: Boolean) {
+private fun Inspector(editor: Editor, keys: Boolean, settingsOnly: Boolean = false) {
     val p = editor.project
-    when (val k = editor.pick) {
+    when (val k = if (settingsOnly) null else editor.pick) {
         is Pick.ClipAt -> {
             val i = k.i
             val c = p.clips[i]
             Text(if (c.still) tr("Photo") else tr("Video clip"), style = MaterialTheme.typography.titleMedium)
-            Text(File(c.source).name, fontSize = 12.sp, color = Color.Gray, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(editor.names(c.source), fontSize = 12.sp, color = Color.Gray, maxLines = 2, overflow = TextOverflow.Ellipsis)
             if (c.still) {
                 Labeled(tr("Shows for"), clock(c.length()), (c.sourceOut - c.sourceIn) / 1000f, 0.5f..20f, onChange = { s ->
                     editor.setClip(i, true) { it.copy(sourceOut = it.sourceIn + (s * 1000).toLong()) } }, onEnd = editor::endDrag)
@@ -410,6 +633,12 @@ private fun Inspector(editor: Editor, keys: Boolean) {
                 editor.setClip(i, true) { it.copy(speed = Editor.SPEEDS[v.roundToInt()]) } }, onEnd = editor::endDrag)
             if (c.hasAudio) Labeled(tr("Volume"), "${(c.volume * 100).roundToInt()}%", c.volume.toFloat(), 0f..2f, onChange = { v ->
                 editor.setClip(i, true) { it.copy(volume = v.toDouble()) } }, onEnd = editor::endDrag)
+            // trim to the playhead: precise where a slider over the whole file isn't (U-M8)
+            val inClip = editor.playhead - p.starts()[i]
+            if (inClip in 0 until c.length()) FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (!c.still) OutlinedButton(onClick = { editor.trimHere(i, start = true) }, contentPadding = Tight, modifier = Modifier.testTag("trimStart")) { Text(tr("Start here")) }
+                OutlinedButton(onClick = { editor.trimHere(i, start = false) }, contentPadding = Tight, modifier = Modifier.testTag("trimEnd")) { Text(tr("End here")) }
+            } else Text(tr("Put the playhead on this clip to trim it there."), fontSize = 12.sp, color = Color.Gray)
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 OutlinedButton(onClick = { editor.moveClip(i, -1) }, enabled = i > 0) { Text(tr("Earlier")) }
                 OutlinedButton(onClick = { editor.moveClip(i, 1) }, enabled = i < p.clips.size - 1) { Text(tr("Later")) }
@@ -421,13 +650,9 @@ private fun Inspector(editor: Editor, keys: Boolean) {
             val t = p.texts[i]
             Text(tr("Text"), style = MaterialTheme.typography.titleMedium)
             OutlinedTextField(t.text, { s -> editor.setText(i, true) { it.copy(text = s) } }, modifier = Modifier.fillMaxWidth().onFocusChanged { editor.typing = it.isFocused }, minLines = 2)
-            Labeled(tr("Size"), "${(t.size * 100).roundToInt()}", t.size.toFloat(), 0.02f..0.2f, onChange = { v -> editor.setText(i, true) { it.copy(size = v.toDouble()) } }, onEnd = editor::endDrag)
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                COLORS.forEach { col ->
-                    Box(Modifier.size(26.dp).clip(CircleShape).background(Color(0xFF000000 or col.toLong()))
-                        .border(if (t.color == col) 3.dp else 1.dp, if (t.color == col) Accent else Color.Gray, CircleShape)
-                        .clickable { editor.setText(i, false) { it.copy(color = col) } })
-                }
+            Labeled(tr("Size"), sizeWords(t.size), t.size.toFloat(), 0.02f..0.2f, onChange = { v -> editor.setText(i, true) { it.copy(size = v.toDouble()) } }, onEnd = editor::endDrag)
+            FlowRow {
+                COLORS.forEach { col -> Swatch(col, t.color == col) { editor.setText(i, false) { it.copy(color = col) } } }
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Checkbox(t.outline, { b -> editor.setText(i, false) { it.copy(outline = b) } }); Text(tr("Dark outline"))
@@ -441,13 +666,13 @@ private fun Inspector(editor: Editor, keys: Boolean) {
             Labeled(tr("Up and down"), "${(t.y * 100).roundToInt()}%", t.y.toFloat(), 0f..1f, onChange = { v -> editor.setText(i, true) { it.copy(y = v.toDouble()) } }, onEnd = editor::endDrag)
             Labeled(tr("Shows for"), clock(t.duration), t.duration / 1000f, 0.3f..maxOf(0.5f, p.length() / 1000f), onChange = { v ->
                 editor.setText(i, true) { it.copy(duration = (v * 1000).toLong()) } }, onEnd = editor::endDrag)
-            Text(tr("Drag its bar on the timeline to change when it shows."), fontSize = 12.sp, color = Color.Gray)
+            Text(tr("Drag its bar on the timeline to change when it shows. Drag it on the video to move it."), fontSize = 12.sp, color = Color.Gray)
         }
         is Pick.SoundAt -> {
             val i = k.i
             val s = p.sounds[i]
             Text(tr("Music or sound"), style = MaterialTheme.typography.titleMedium)
-            Text(File(s.source).name, fontSize = 12.sp, color = Color.Gray)
+            Text(editor.names(s.source), fontSize = 12.sp, color = Color.Gray)
             Labeled(tr("Volume"), "${(s.volume * 100).roundToInt()}%", s.volume.toFloat(), 0f..2f, onChange = { v -> editor.setSound(i, true) { it.copy(volume = v.toDouble()) } }, onEnd = editor::endDrag)
             val full = editor.media[s.source]?.ms ?: (s.sourceIn + s.duration)
             Labeled(tr("Starts in the file at"), clock(s.sourceIn), s.sourceIn.toFloat(), 0f..maxOf(1f, full.toFloat() - 500), onChange = { v ->
@@ -461,15 +686,11 @@ private fun Inspector(editor: Editor, keys: Boolean) {
             Text(tr("Video"), style = MaterialTheme.typography.titleMedium)
             Text("${p.width} x ${p.height}, ${p.fps} fps, ${clock(p.length())}", fontSize = 13.sp, color = Color.LightGray)
             Text(tr("Background (where a clip doesn't fill the frame)"), fontSize = 13.sp)
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                COLORS.forEach { col ->
-                    Box(Modifier.size(26.dp).clip(CircleShape).background(Color(0xFF000000 or col.toLong()))
-                        .border(if (p.background == col) 3.dp else 1.dp, if (p.background == col) Accent else Color.Gray, CircleShape)
-                        .clickable { editor.change { it.copy(background = col) } })
-                }
+            FlowRow {
+                COLORS.forEach { col -> Swatch(col, p.background == col) { editor.change { it.copy(background = col) } } }
             }
-            Text(tr("Pick a clip, text or sound on the timeline to change it."), fontSize = 12.sp, color = Color.Gray)
-            if (keys) Text(tr("Keys: Space plays, S splits, Delete removes, Ctrl+Z undoes."), fontSize = 12.sp, color = Color.Gray)
+            if (!settingsOnly) Text(tr("Pick a clip, text or sound on the timeline to change it."), fontSize = 12.sp, color = Color.Gray)
+            if (keys && !settingsOnly) Text(tr("Keys: Space plays, S splits, Delete removes, Ctrl+Z undoes."), fontSize = 12.sp, color = Color.Gray)
         }
     }
 }

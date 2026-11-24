@@ -175,5 +175,8 @@ object AppInfo {
      * os.version is the kernel build, which narrows down the phone (safety audit TM-5). Android sets it at start.
      */
     @Volatile var system: String = System.getProperty("os.name", "?")
-    fun diagnostics(): String = listOf("app: Toma $version", "system: $system", "video: $engine", "language: " + (if (spanish) "es" else "en")).joinToString("\n")
+    /** why the last export failed, as ExportErrors.Why.key only (never the engine's text: it can name the person's files) */
+    @Volatile var lastExportError: String = ""
+    fun diagnostics(): String = (listOf("app: Toma $version", "system: $system", "video: $engine", "language: " + (if (spanish) "es" else "en")) +
+        listOfNotNull(lastExportError.takeIf { it.isNotEmpty() }?.let { "last export problem: $it" })).joinToString("\n")
 }

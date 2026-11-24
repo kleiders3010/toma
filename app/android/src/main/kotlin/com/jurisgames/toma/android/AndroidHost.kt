@@ -44,6 +44,7 @@ class AndroidHost(private val ctx: Context, private val launch: Launchers) : Hos
         fun media(done: (List<Uri>) -> Unit)
         fun sounds(done: (List<Uri>) -> Unit)
         fun project(done: (Uri?) -> Unit)
+        fun saveCopy(suggested: String, done: (Uri?) -> Unit)
     }
 
     override val appFiles: File = ctx.filesDir
@@ -73,8 +74,20 @@ class AndroidHost(private val ctx: Context, private val launch: Launchers) : Hos
         }.getOrNull() })
         f.delete()
     }
+    override fun saveCopy(suggested: String, text: String, done: (Boolean?) -> Unit) = launch.saveCopy(suggested) { u ->
+        done(u?.let { uri -> runCatching { ctx.contentResolver.openOutputStream(uri, "wt")!!.use { it.write(text.toByteArray()) } }.isSuccess })
+    }
     /** the video goes to the gallery (Movies/Toma) under this name */
     override fun pickExport(suggested: String, done: (String?) -> Unit) = done("toma-${System.currentTimeMillis() / 1000}.mp4")
+
+    private val shownNames = java.util.concurrent.ConcurrentHashMap<String, String>()
+    override fun name(path: String): String = shownNames.getOrPut(path) {
+        runCatching {
+            ctx.contentResolver.query(Uri.parse(path), arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                if (c.moveToFirst()) c.getString(0) else null
+            }
+        }.getOrNull() ?: (Uri.parse(path).lastPathSegment ?: path)
+    }
 
     override fun probe(path: String): Media? = runCatching {
         val type = ctx.contentResolver.getType(Uri.parse(path)) ?: ""
@@ -171,16 +184,25 @@ class AndroidHost(private val ctx: Context, private val launch: Launchers) : Hos
     }
 
     // ---- the export ----
+    private var running: Transformer? = null
+    /** the screen stays on while a video is made: a phone that locks itself can stop the export (U-M3) */
+    private fun awake(on: Boolean) = (ctx as? android.app.Activity)?.window?.let { w ->
+        if (on) w.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) else w.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    }
+    private fun exportFile() = File(ctx.filesDir, "export.mp4")
+
     override fun export(p: Project, out: String, high: Boolean, progress: (Double) -> Unit, done: (String?) -> Unit) = main.post {
         // in the app's own files, not the cache: Android empties caches when storage runs low, even during an export
-        val tmp = File(ctx.filesDir, "export.mp4").apply { delete() }
+        val tmp = exportFile().apply { delete() }
+        awake(true)
         val t = Transformer.Builder(ctx)
             .addListener(object : Transformer.Listener {
-                override fun onCompleted(c: Composition, r: ExportResult) { main.removeCallbacksAndMessages(PROGRESS); done(save(tmp, out)) }
+                override fun onCompleted(c: Composition, r: ExportResult) { finished(); done(save(tmp, out)) }
                 override fun onError(c: Composition, r: ExportResult, e: ExportException) {
-                    main.removeCallbacksAndMessages(PROGRESS); tmp.delete(); done(e.errorCodeName + ": " + (e.message ?: ""))
+                    finished(); tmp.delete(); done(e.errorCodeName + ": " + (e.message ?: ""))
                 }
             }).build()
+        running = t
         t.start(Media3Project.composition(p, painter, withText = true), tmp.path)
         val holder = ProgressHolder()
         fun poll() {
@@ -189,6 +211,20 @@ class AndroidHost(private val ctx: Context, private val launch: Launchers) : Hos
         }
         poll()
     }.let { }
+
+    private fun finished() { main.removeCallbacksAndMessages(PROGRESS); running = null; awake(false) }
+
+    /** Transformer.cancel calls no listener: the half-made file is deleted here */
+    override fun cancelExport() = main.post { running?.cancel(); finished(); exportFile().delete() }.let { }
+
+    override fun whereSaved(out: String): String = com.jurisgames.toma.ui.tr("In your Gallery, in the Toma album (Movies/Toma).")
+
+    override val canShare = true
+    override fun share(path: String) {
+        val u = lastSaved ?: return
+        val send = Intent(Intent.ACTION_SEND).setType("video/mp4").putExtra(Intent.EXTRA_STREAM, u).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        runCatching { ctx.startActivity(Intent.createChooser(send, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+    }
 
     /** the finished file into the gallery (Movies/Toma); null when it worked, else what went wrong */
     private fun save(tmp: File, name: String): String? = runCatching {

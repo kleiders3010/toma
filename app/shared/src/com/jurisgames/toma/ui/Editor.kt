@@ -32,6 +32,12 @@ class Editor(start: Project = Project(), private val saved: (Project) -> Unit = 
     /** the keys' hooks: Space plays / pauses (set by the screen); keys are off while a text box has the keyboard */
     var togglePlay: (() -> Unit)? = null
     var typing = false
+    /** a video is being made (closing the window asks first, U-M25) */
+    var exporting by mutableStateOf(false)
+    /** the timeline's zoom, dp per ms */
+    var zoom by mutableStateOf(0.08f)
+    /** a source's name as the person knows it (Android: the file's display name, not its content address) */
+    var names: (String) -> String = { java.io.File(it).name }
 
     /**
      * [merge]: a slider being dragged changes the project many times a second; those changes are one undo step
@@ -89,7 +95,8 @@ class Editor(start: Project = Project(), private val saved: (Project) -> Unit = 
     fun addText() {
         val p = project
         val start = playhead.coerceAtMost(maxOf(0, p.length() - 500))
-        change { it.copy(texts = it.texts + TextItem("Text", start, minOf(3000, maxOf(500, p.length() - start)), size = 0.06)) }
+        // in the person's language: this word goes into their video (U-M13, APP-RULES 208)
+        change { it.copy(texts = it.texts + TextItem(tr("Text"), start, minOf(3000, maxOf(500, p.length() - start)), size = 0.06)) }
         pick = Pick.TextAt(project.texts.size - 1)
     }
 
@@ -104,6 +111,24 @@ class Editor(start: Project = Project(), private val saved: (Project) -> Unit = 
     }
 
     fun split() { change { it.splitAt(playhead) } }
+
+    /**
+     * Trims clip [i] at the playhead (U-M8): [start] cuts what is before it, else what is after it. The playhead stays
+     * on the same picture of the clip.
+     */
+    fun trimHere(i: Int, start: Boolean) {
+        val p = project
+        val c = p.clips.getOrNull(i) ?: return
+        val inClip = playhead - p.starts()[i]
+        if (inClip !in 0 until c.length()) return
+        val at = c.sourceIn + (inClip * c.speed).toLong() // where the playhead is in the source file
+        setClip(i, false) {
+            if (start) it.copy(sourceIn = at.coerceAtMost(it.sourceOut - Project.MIN_CLIP))
+            else it.copy(sourceOut = at.coerceAtLeast(it.sourceIn + Project.MIN_CLIP))
+        }
+        if (start) playhead = project.starts()[i]
+        pick = Pick.ClipAt(i)
+    }
 
     fun deletePicked() {
         when (val k = pick) {

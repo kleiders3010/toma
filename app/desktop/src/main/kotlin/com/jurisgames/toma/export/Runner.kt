@@ -28,8 +28,9 @@ class Runner(private val dir: String = "") {
     }
 
     /** writes the plan's files, runs it; [progress] hears how much of [lengthMs] is done; ffmpeg's output on failure */
-    fun export(plan: FfmpegExport.Plan, lengthMs: Long = 0, progress: (Double) -> Unit = {}): Result {
+    fun export(plan: FfmpegExport.Plan, lengthMs: Long = 0, progress: (Double) -> Unit = {}, started: (Process) -> Unit = {}): Result {
         val p = write(plan).redirectErrorStream(true).start()
+        started(p) // so Cancel can stop it
         val tail = ArrayDeque<String>()
         p.inputStream.bufferedReader().forEachLine { l ->
             if (l.startsWith("out_time_us=") && lengthMs > 0) l.substringAfter('=').toLongOrNull()?.let { progress((it / 1000.0 / lengthMs).coerceIn(0.0, 1.0)) }

@@ -1,6 +1,12 @@
 package com.jurisgames.toma.desktop
 
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.input.key.Key
@@ -18,7 +24,7 @@ import com.jurisgames.toma.export.FfmpegExport
 import com.jurisgames.toma.export.Runner
 import com.jurisgames.toma.model.Project
 import com.jurisgames.toma.ui.AppTheme
-import com.jurisgames.toma.ui.Autosave
+import com.jurisgames.toma.ui.Projects
 import com.jurisgames.toma.ui.Editor
 import com.jurisgames.toma.ui.Host
 import com.jurisgames.toma.ui.Media
@@ -82,14 +88,19 @@ class DesktopHost(private val owner: () -> Frame?) : Host {
     }
 
     override fun pickMedia(done: (List<String>) -> Unit) = done(choose(tr("Add videos or photos"), true, VIDEOS + PICTURES).map { it.absolutePath })
-    override fun pickSounds(done: (List<String>) -> Unit) = done(choose(tr("Add music or sound"), true, SOUNDS + VIDEOS).map { it.absolutePath })
+    override fun pickSounds(done: (List<String>) -> Unit) = done(choose(tr("Add music, a sound, or the sound of a video"), true, SOUNDS + VIDEOS).map { it.absolutePath })
     override fun pickProject(done: (String?) -> Unit) = done(choose(tr("Open a project"), false, listOf(".toma")).firstOrNull()?.absolutePath)
-    override fun pickExport(suggested: String, done: (String?) -> Unit) {
-        val d = FileDialog(owner(), tr("Save the video"), FileDialog.SAVE)
+    private fun chooseSave(title: String, suggested: String, ext: String): File? {
+        val d = FileDialog(owner(), title, FileDialog.SAVE)
         d.file = suggested
         d.isVisible = true
-        val name = d.file ?: return done(null)
-        done(File(d.directory, if (name.lowercase().endsWith(".mp4")) name else "$name.mp4").absolutePath)
+        val name = d.file ?: return null
+        return File(d.directory, if (name.lowercase().endsWith(ext)) name else "$name$ext")
+    }
+    override fun pickExport(suggested: String, done: (String?) -> Unit) = done(chooseSave(tr("Save the video"), suggested, ".mp4")?.absolutePath)
+    override fun saveCopy(suggested: String, text: String, done: (Boolean?) -> Unit) {
+        val f = chooseSave(tr("Save a copy of this project"), suggested, ".toma") ?: return done(null)
+        done(runCatching { f.writeText(text) }.isSuccess)
     }
 
     override fun probe(path: String): Media? = runCatching {
@@ -116,23 +127,39 @@ class DesktopHost(private val owner: () -> Frame?) : Host {
 
     override val player = DesktopPlayer(run, ::exporter, work)
 
+    @Volatile private var exportProc: Process? = null
+    @Volatile private var exportJob = 0
     override fun export(p: Project, out: String, high: Boolean, progress: (Double) -> Unit, done: (String?) -> Unit) {
+        val me = ++exportJob
         jobs.execute {
+            if (me != exportJob) return@execute // cancelled before it began
+            // made next to the target first, then moved over it: a failed or cancelled export never leaves half a file
+            val tmp = File(File(out).parentFile, File(out).nameWithoutExtension + ".part.mp4")
             val err = runCatching {
-                // made next to the target first, then moved over it: a failed export never leaves half a file
-                val tmp = File(File(out).parentFile, File(out).nameWithoutExtension + ".part.mp4")
                 val dir = File(work, "export")
                 val plan = exporter().plan(p, tmp.path, dir, if (high) FfmpegExport.Quality.HIGH else FfmpegExport.Quality.DRAFT)
-                val r = try { run.export(plan, p.length(), progress) } finally { dir.deleteRecursively() }
+                val r = try { run.export(plan, p.length(), progress) { exportProc = it; if (me != exportJob) it.destroy() } } finally { exportProc = null; dir.deleteRecursively() }
                 if (r.code != 0) { tmp.delete(); return@runCatching r.out.ifBlank { "ffmpeg ${r.code}" } }
+                if (me != exportJob) { tmp.delete(); return@runCatching null }
                 java.nio.file.Files.move(tmp.toPath(), File(out).toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
                 null
             }.getOrElse { it.message ?: it.toString() }
+            if (me != exportJob) { tmp.delete(); return@execute } // cancelled: nothing is reported
             done(err)
         }
     }
 
+    override fun cancelExport() { exportJob++; exportProc?.destroy() }
+    override fun whereSaved(out: String): String = File(out).let { it.name + "\n" + tr("in") + " " + it.parentFile.absolutePath }
     override fun open(path: String) { runCatching { java.awt.Desktop.getDesktop().open(File(path)) } }
+    override val canShowInFolder: Boolean = System.getProperty("os.name").lowercase().contains("win") || runCatching { java.awt.Desktop.getDesktop().isSupported(java.awt.Desktop.Action.OPEN) }.getOrDefault(false)
+    override fun showInFolder(path: String) {
+        runCatching {
+            // Windows selects the file in Explorer (one argument, the path, never through a shell); elsewhere the folder opens
+            if (System.getProperty("os.name").lowercase().contains("win")) ProcessBuilder("explorer.exe", "/select,", File(path).absolutePath).start()
+            else java.awt.Desktop.getDesktop().open(File(path).parentFile)
+        }
+    }
 }
 
 fun main(args: Array<String>) {
@@ -143,18 +170,28 @@ fun main(args: Array<String>) {
         System.err.println("toma check: ffmpeg ${if (r?.code == 0) "ok" else "missing"}, font ${if (font) "ok" else "failed"}")
         kotlin.system.exitProcess(if (r?.code == 0 && font) 0 else 1)
     }
-    com.jurisgames.toma.ui.AppInfo.version = "1.0.1 desktop"
+    com.jurisgames.toma.ui.AppInfo.version = "1.0.2 desktop"
     DesktopPlayer.warmUp()
     application {
         var frame: Frame? = null
         val host = remember { DesktopHost { frame }.also { h -> Thread({ h.encoder }, "toma-encoder").apply { isDaemon = true }.start() } }
-        val save = remember { Autosave(host.appFiles) }
-        val editor = remember { Editor(save.read() ?: Project(), save::write) }
-        Window(onCloseRequest = { host.player.stop(); exitApplication() }, title = "Toma",
+        val projects = remember { Projects(host.appFiles) }
+        val editor = remember { Editor(projects.read() ?: Project(), projects::write) }
+        var askClose by remember { mutableStateOf(false) }
+        val close = { host.player.stop(); host.cancelExport(); exitApplication() }
+        // closing while a video is being made asks first (U-M25)
+        Window(onCloseRequest = { if (editor.exporting) askClose = true else close() }, title = "Toma",
             state = rememberWindowState(width = 1280.dp, height = 860.dp),
-            onPreviewKeyEvent = { e -> keys(e, editor) }) {
+            // onKeyEvent, not onPreviewKeyEvent: a focused button keeps its Space, a text box its letters (U-M24, rule 175)
+            onKeyEvent = { e -> keys(e, editor) }) {
             frame = window
-            AppTheme { TomaApp(host, editor) }
+            AppTheme {
+                TomaApp(host, editor, projects)
+                if (askClose) AlertDialog(onDismissRequest = { askClose = false }, title = { Text(tr("A video is still being made")) },
+                    text = { Text(tr("Closing Toma stops it, and that video won't be saved.")) },
+                    confirmButton = { TextButton(onClick = close) { Text(tr("Stop it and close")) } },
+                    dismissButton = { TextButton(onClick = { askClose = false }) { Text(tr("Keep making it")) } })
+            }
         }
     }
 }

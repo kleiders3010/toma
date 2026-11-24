@@ -22,9 +22,16 @@ interface Host {
     fun pickMedia(done: (List<String>) -> Unit)
     fun pickSounds(done: (List<String>) -> Unit)
     fun pickProject(done: (String?) -> Unit)
+    /**
+     * "Save a copy": the person picks where [text] (a .toma project) is written, so it can be kept or opened on another
+     * device. [done]: true saved, false it couldn't be written, null the person cancelled.
+     */
+    fun saveCopy(suggested: String, text: String, done: (Boolean?) -> Unit)
     /** where to save the finished video (null: the person cancelled) */
     fun pickExport(suggested: String, done: (String?) -> Unit)
     fun probe(path: String): Media?
+    /** a source's name as the person knows it (a phone's picks are content addresses: their display name) */
+    fun name(path: String): String = File(path).name
     /** a small picture of a source at [ms] (the timeline's thumbnails) */
     fun thumb(path: String, ms: Long, still: Boolean, maxSide: Int): ImageBitmap?
     /** the finished video's frame at [ms], text included, at most [maxSide] pixels */
@@ -36,8 +43,18 @@ interface Host {
     fun textOver(p: Project, ms: Long, maxSide: Int): ImageBitmap? = null
     /** makes the video; [progress] 0..1; [done] gets null when it worked, else what went wrong */
     fun export(p: Project, out: String, high: Boolean, progress: (Double) -> Unit, done: (String?) -> Unit)
+    /** stops the export running now and deletes its half-made file; its [export] done is never called (U-M3) */
+    fun cancelExport()
+    /** where a finished video is, in the person's words ("in your Gallery, in the Toma album"; a folder) (U-M6) */
+    fun whereSaved(out: String): String
     /** shows a finished file (the system's player / folder) */
     fun open(path: String)
+    /** the system's share sheet for a finished video (WhatsApp, Instagram...); only where [canShare] */
+    val canShare: Boolean get() = false
+    fun share(path: String) {}
+    /** the finished video selected in its folder (a computer); only where [canShowInFolder] */
+    val canShowInFolder: Boolean get() = false
+    fun showInFolder(path: String) {}
 }
 
 val PICTURES = listOf(".jpg", ".jpeg", ".png", ".webp", ".bmp")
