@@ -23,7 +23,7 @@ compose.desktop {
             appResourcesRootDir.set(project.layout.projectDirectory.dir("resources"))
             targetFormats(org.jetbrains.compose.desktop.application.dsl.TargetFormat.Msi)
             packageName = "Toma"
-            packageVersion = "1.0.2"
+            packageVersion = "1.0.3"
             vendor = "Juris Games"
             description = "Video editor on your own device, no watermark, no accounts"
             windows {
