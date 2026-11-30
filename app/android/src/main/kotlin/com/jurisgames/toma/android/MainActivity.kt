@@ -57,9 +57,8 @@ class MainActivity : ComponentActivity() {
         onBackPressedDispatcher.addCallback(this, object : androidx.activity.OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 if (editor.pick != null) { editor.pick = null; return }
-                isEnabled = false
-                onBackPressedDispatcher.onBackPressed()
-                isEnabled = true
+                // APP-RULES 284 (Cambia U-C3 sweep): never finish the activity (Android 9-11 dropped work in progress)
+                moveTaskToBack(true)
             }
         })
     }
