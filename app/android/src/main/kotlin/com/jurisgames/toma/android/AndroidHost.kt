@@ -53,6 +53,12 @@ class AndroidHost(private val ctx: Context, private val launch: Launchers) : Hos
     val painter = TextPainter(Typeface.createFromAsset(ctx.assets, "Toma-Text.ttf"))
 
     private fun keep(u: Uri) = runCatching { ctx.contentResolver.takePersistableUriPermission(u, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+    /** Picked after Android recreated the activity (APP-RULES 285): kept like any pick, then handed to the editor's inbox. */
+    fun arrived(l: List<Uri>, sounds: Boolean) {
+        l.forEach(::keep)
+        (if (sounds) com.jurisgames.toma.ui.Incoming.sounds else com.jurisgames.toma.ui.Incoming.media).addAll(l.map { it.toString() })
+    }
+
     override fun pickMedia(done: (List<String>) -> Unit) = launch.media { l -> l.forEach(::keep); done(l.map { it.toString() }) }
     override fun pickSounds(done: (List<String>) -> Unit) = launch.sounds { l -> l.forEach(::keep); done(l.map { it.toString() }) }
     override fun pickProject(done: (String?) -> Unit) = launch.project { u ->

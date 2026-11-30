@@ -19,8 +19,9 @@ class MainActivity : ComponentActivity() {
     private var soundsDone: ((List<Uri>) -> Unit)? = null
     private var projectDone: ((Uri?) -> Unit)? = null
     private var copyDone: ((Uri?) -> Unit)? = null
-    private val media = registerForActivityResult(ActivityResultContracts.PickMultipleVisualMedia()) { mediaDone?.invoke(it); mediaDone = null }
-    private val sounds = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { soundsDone?.invoke(it); soundsDone = null }
+    // APP-RULES 285: nobody waiting = Android recreated the activity while the picker was open: the inbox takes them
+    private val media = registerForActivityResult(ActivityResultContracts.PickMultipleVisualMedia()) { l -> mediaDone.also { mediaDone = null }?.invoke(l) ?: host.arrived(l, sounds = false) }
+    private val sounds = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { l -> soundsDone.also { soundsDone = null }?.invoke(l) ?: host.arrived(l, sounds = true) }
     private val project = registerForActivityResult(ActivityResultContracts.OpenDocument()) { projectDone?.invoke(it); projectDone = null }
     private val copy = registerForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
         val done = copyDone

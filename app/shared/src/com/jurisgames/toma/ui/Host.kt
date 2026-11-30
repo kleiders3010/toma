@@ -61,3 +61,14 @@ val PICTURES = listOf(".jpg", ".jpeg", ".png", ".webp", ".bmp")
 val VIDEOS = listOf(".mp4", ".mov", ".mkv", ".webm", ".avi", ".m4v", ".3gp")
 val SOUNDS = listOf(".mp3", ".m4a", ".aac", ".wav", ".ogg", ".flac", ".opus")
 fun isPicture(path: String) = PICTURES.any { path.lowercase().endsWith(it) }
+
+/**
+ * APP-RULES 285 (Cambia U-C8 sweep): media or sounds a picker returned while nobody was waiting (Android recreated
+ * the activity while the picker was open, and the callback lived in the old one). The editor adds them when it is up.
+ */
+object Incoming {
+    val media = androidx.compose.runtime.mutableStateListOf<String>()
+    val sounds = androidx.compose.runtime.mutableStateListOf<String>()
+
+    fun take(list: MutableList<String>): List<String> = list.toList().also { list.clear() }
+}

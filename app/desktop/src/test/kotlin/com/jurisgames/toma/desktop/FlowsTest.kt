@@ -130,6 +130,14 @@ class FlowsTest {
         assertTrue(editor.project.clips.isEmpty())
     }
 
+    /** APP-RULES 285: media picked while Android recreated the app arrive through the inbox and go through the same add. */
+    @Test fun mediaPickedWhileTheAppWasRecreatedIsAdded() {
+        start(Project())
+        com.jurisgames.toma.ui.Incoming.media += File(home, "late-clip.mp4").path // doesn't exist: the add names it
+        rule.waitUntil(10_000) { rule.onAllNodes(hasText("late-clip.mp4", substring = true)).fetchSemanticsNodes().isNotEmpty() }
+        assertTrue(com.jurisgames.toma.ui.Incoming.media.isEmpty(), "the editor emptied the inbox")
+    }
+
     @Test fun timelineItemsHaveNamesForTalkBack() {
         start()
         rule.onNode(hasContentDescription(tr("Clip") + " 1", substring = true)).assertExists()

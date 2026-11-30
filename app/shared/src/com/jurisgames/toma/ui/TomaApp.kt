@@ -186,6 +186,9 @@ fun TomaApp(host: Host, editor: Editor, projects: Projects? = null) {
             if (bad.isNotEmpty()) message = tr("This device can't read these, so they weren't added:") + "\n" + bad.joinToString("\n")
         }
     }
+    // APP-RULES 285: picked while Android recreated the app (the editor itself is saved on disk)
+    LaunchedEffect(Incoming.media.size) { addPicked(Incoming.take(Incoming.media), sounds = false) }
+    LaunchedEffect(Incoming.sounds.size) { addPicked(Incoming.take(Incoming.sounds), sounds = true) }
     val addMedia = { stop(); host.pickMedia { addPicked(it, sounds = false) } }
     val addSounds = { stop(); host.pickSounds { addPicked(it, sounds = true) } }
     /** a button that needs a clip says so instead of doing nothing (U-M15, APP-RULES 212) */
