@@ -51,6 +51,13 @@ data class Project(
         m.add(to, m.removeAt(from))
         return copy(clips = m)
     }
+    /** where clip [i] lands when it is dropped with its middle at [middleMs] (drag to reorder, U-M19): after every
+     *  other clip whose middle is earlier */
+    fun dropIndex(i: Int, middleMs: Long): Int {
+        if (i !in clips.indices) return i
+        val s = starts()
+        return clips.indices.count { k -> k != i && s[k] + clips[k].length() / 2 < middleMs }
+    }
     fun replaceClip(i: Int, c: Clip) = copy(clips = clips.mapIndexed { k, x -> if (k == i) c else x })
 
     /**

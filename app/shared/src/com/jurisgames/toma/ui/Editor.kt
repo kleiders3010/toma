@@ -147,6 +147,15 @@ class Editor(start: Project = Project(), private val saved: (Project) -> Unit = 
         pick = Pick.ClipAt(to)
     }
 
+    /** a clip dragged to a new place (U-M19): one Undo step; the playhead goes to where it now starts */
+    fun moveClipTo(i: Int, to: Int) {
+        if (i !in project.clips.indices) return
+        if (to != i && to in project.clips.indices) change { it.moveClip(i, to) }
+        val at = if (to in project.clips.indices) to else i
+        pick = Pick.ClipAt(at)
+        playhead = project.starts()[at]
+    }
+
     fun duplicateClip(i: Int) {
         val c = project.clips.getOrNull(i) ?: return
         change { it.copy(clips = it.clips.take(i + 1) + c + it.clips.drop(i + 1)) }

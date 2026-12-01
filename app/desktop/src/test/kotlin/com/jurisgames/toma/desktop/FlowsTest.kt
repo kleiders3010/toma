@@ -93,6 +93,30 @@ class FlowsTest {
         assertEquals(Pick.ClipAt(1), editor.pick)
     }
 
+    /** U-M19: hold a clip and drag it past the next one; a plain tap still only seeks and picks */
+    @Test fun aHeldClipIsDraggedToANewPlace() {
+        val (_, editor, _) = start()
+        val first = editor.project.clips[0].source
+        rule.onNodeWithTag("clip0").performTouchInput {
+            down(center); advanceEventTime(1000); moveBy(Offset(60f, 0f)); moveBy(Offset(60f, 0f))
+            moveBy(Offset(with(rule.density) { 240.dp.toPx() }, 0f)); up()
+        }
+        rule.waitForIdle()
+        assertEquals(first, editor.project.clips[1].source, "the held clip moved after the other one")
+        assertEquals(Pick.ClipAt(1), editor.pick)
+        assertEquals(editor.project.starts()[1], editor.playhead, "the playhead went to where it starts now")
+        editor.undo(); rule.waitForIdle()
+        assertEquals(first, editor.project.clips[0].source, "one Undo puts it back")
+        // a short drag that doesn't reach the middle of the next clip leaves the order alone
+        rule.onNodeWithTag("clip0").performTouchInput { down(center); advanceEventTime(1000); moveBy(Offset(20f, 0f)); up() }
+        rule.waitForIdle()
+        assertEquals(first, editor.project.clips[0].source)
+        assertTrue(rule.onAllNodesWithTag("dropMarker").fetchSemanticsNodes().isEmpty(), "the marker goes when the finger lifts")
+        val q = editor.project; val middle = q.starts()[1] + q.clips[1].length() / 2
+        assertEquals(1, q.dropIndex(0, middle + 100), "pinned: past the next clip's middle it goes after it")
+        assertEquals(0, q.dropIndex(0, middle - 100), "pinned: before its middle it stays")
+    }
+
     /** export: the size step first (U-M16), then the export itself */
     private fun export(size: Int = 1080) {
         rule.onNodeWithTag("export").performClick()

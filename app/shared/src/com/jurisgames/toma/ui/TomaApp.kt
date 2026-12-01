@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -67,6 +68,8 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
@@ -518,6 +521,10 @@ private fun Timeline(host: Host, editor: Editor, phone: Boolean = false, onSeek:
                     // clips
                     Box(Modifier.height(Lanes.CLIPS_H.dp).width(widthDp)) {
                         val starts = p.starts()
+                        // hold a clip and drag it to reorder (U-M19): a plain drag still scrolls, a tap still seeks
+                        var dragging by remember { mutableStateOf(-1) }
+                        var dragDp by remember { mutableStateOf(0f) }
+                        fun dropAt(): Int { val q = editor.project; return q.dropIndex(dragging, q.starts()[dragging] + q.clips[dragging].length() / 2 + (dragDp / zoom).toLong()) }
                         p.clips.forEachIndexed { i, c ->
                             val picked = editor.pick == Pick.ClipAt(i)
                             val boxDp = maxOf(4f, c.length() * zoom - 2)
@@ -525,10 +532,20 @@ private fun Timeline(host: Host, editor: Editor, phone: Boolean = false, onSeek:
                             val frames = if (c.still) 1 else minOf(tiles, 6)
                             val keys = List(frames) { f -> val at = if (c.still) c.sourceIn else c.sourceIn + ((f + 0.5) / frames * (c.sourceOut - c.sourceIn)).toLong(); "${c.source}@$at" to at }
                             keys.forEach { (key, at) -> LaunchedEffect(key) { if (key !in thumbs) thumbs[key] = withContext(ThumbLane) { host.thumb(c.source, at, c.still, 160) } } }
-                            Box(Modifier.offset(x = (starts[i] * zoom).dp).width(maxOf(4f, c.length() * zoom - 2).dp).fillMaxHeight()
+                            Box(Modifier.offset(x = (starts[i] * zoom).dp)
+                                .offset { IntOffset(if (dragging == i) (dragDp * density.density).toInt() else 0, 0) }
+                                .zIndex(if (dragging == i) 1f else 0f).alpha(if (dragging == i) 0.8f else 1f)
+                                .width(maxOf(4f, c.length() * zoom - 2).dp).fillMaxHeight()
+                                .testTag("clip$i")
+                                .pointerInput(i, zoom) {
+                                    detectDragGesturesAfterLongPress(
+                                        onDragStart = { dragging = i; dragDp = 0f; editor.pick = Pick.ClipAt(i) },
+                                        onDragEnd = { if (dragging in editor.project.clips.indices) editor.moveClipTo(dragging, dropAt()); dragging = -1; dragDp = 0f },
+                                        onDragCancel = { dragging = -1; dragDp = 0f }) { ch, d -> ch.consume(); dragDp += d.x / density.density }
+                                }
                                 .clip(RoundedCornerShape(6.dp)).background(ClipColor)
                                 .border(if (picked) 2.dp else 0.dp, if (picked) Accent else Color.Transparent, RoundedCornerShape(6.dp))
-                                // TalkBack's tap (no pointer handler: a finger's tap reaches the timeline, which seeks to it)
+                                // TalkBack's tap (the handler above takes only a long press: a finger's tap reaches the timeline, which seeks to it)
                                 .semantics { role = Role.Button; selected = picked
                                     contentDescription = tr("Clip") + " ${i + 1}, " + (if (c.still) tr("Photo") else tr("Video clip")) + ", " + clock(c.length())
                                     onClick { editor.pick = Pick.ClipAt(i); onSeek(starts[i]); true } }) {
@@ -538,6 +555,12 @@ private fun Timeline(host: Host, editor: Editor, phone: Boolean = false, onSeek:
                                 Text((if (c.speed != 1.0) "${num(c.speed)}x  " else "") + clock(c.length()), fontSize = 10.sp, color = Color.White,
                                     modifier = Modifier.align(Alignment.BottomEnd).background(Color(0x88000000)).padding(horizontal = 3.dp))
                             }
+                        }
+                        // where the held clip will land
+                        if (dragging in p.clips.indices) {
+                            val to = dropAt()
+                            val x = p.moveClip(dragging, to).starts()[to]
+                            Box(Modifier.offset(x = (x * zoom).dp - 2.dp).width(3.dp).fillMaxHeight().zIndex(2f).background(Color.White).testTag("dropMarker"))
                         }
                     }
                     // text
@@ -647,6 +670,7 @@ private fun Inspector(editor: Editor, keys: Boolean, settingsOnly: Boolean = fal
                 OutlinedButton(onClick = { editor.moveClip(i, -1) }, enabled = i > 0) { Text(tr("Earlier")) }
                 OutlinedButton(onClick = { editor.moveClip(i, 1) }, enabled = i < p.clips.size - 1) { Text(tr("Later")) }
             }
+            if (p.clips.size > 1) Text(tr("Or hold a clip on the timeline and drag it."), fontSize = 12.sp, color = Color.Gray)
             OutlinedButton(onClick = { editor.duplicateClip(i) }) { Text(tr("Duplicate")) }
         }
         is Pick.TextAt -> {

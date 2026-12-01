@@ -13,7 +13,7 @@ private val ES = mapOf(
     "Duplicate" to "Duplicar", "Earlier" to "Antes", "Ends at" to "Termina en", "Export video" to "Exportar video",
     "Fade in and out" to "Fundido (entrada y salida)", "Starts in the file at" to "Empieza en el archivo en",
     "Keys: Space plays, S splits, Delete removes, Ctrl+Z undoes." to "Teclas: Espacio reproduce, S corta, Supr borra, Ctrl+Z deshace.",
-    "Later" to "Después", "Making the video" to "Haciendo el video", "Middle" to "Centro", "Music or sound" to "Música o sonido",
+    "Later" to "Después", "Or hold a clip on the timeline and drag it." to "O mantené apretado un clip en la línea de tiempo y arrastralo.", "Making the video" to "Haciendo el video", "Middle" to "Centro", "Music or sound" to "Música o sonido",
     "New" to "Nuevo", "OK" to "OK", "Open" to "Abrir", "Pause" to "Pausa", "Photo" to "Foto",
     "Pick a clip, text or sound on the timeline to change it." to "Elegí un clip, texto o sonido en la línea de tiempo para cambiarlo.",
     "Play" to "Reproducir", "Plays for" to "Suena durante", "Redo" to "Rehacer", "Shows for" to "Se ve durante", "Size" to "Tamaño",
