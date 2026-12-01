@@ -40,6 +40,10 @@ object Media3Project {
                 val media = MediaItem.Builder().setUri(Uri.parse(c.source)).setClippingConfiguration(
                     MediaItem.ClippingConfiguration.Builder().setStartPositionMs(c.sourceIn).setEndPositionMs(c.sourceOut).build()).build()
                 EditedMediaItem.Builder(media)
+                    // CompositionPlayer adds up every item's duration and stops the app on one without it (Media3
+                    // 1.11.1 EditedMediaItem.getPresentationDurationUs checkState; found 2026-12-01 on the emulator:
+                    // any video in the preview crashed Toma). The clipped part ends at sourceOut, so that is enough.
+                    .setDurationUs(c.sourceOut * 1000)
                     .setRemoveAudio(!c.hasAudio)
                     .apply { if (c.speed != 1.0) setSpeed(SpeedParameters(constant(c.speed.toFloat()), true)) }
                     .setEffects(Effects(listOf<AudioProcessor>(Gain(c.volume.toFloat(), 0, c.length())), listOf(fit)))
@@ -53,7 +57,8 @@ object Media3Project {
             if (s.start > 0) seq.addGap(s.start * 1000)
             val media = MediaItem.Builder().setUri(Uri.parse(s.source)).setClippingConfiguration(
                 MediaItem.ClippingConfiguration.Builder().setStartPositionMs(s.sourceIn).setEndPositionMs(s.sourceIn + s.duration).build()).build()
-            seq.addItem(EditedMediaItem.Builder(media).setRemoveVideo(true)
+            // a duration on every item, as for the clips above (else the preview stops the app the moment a sound is added)
+            seq.addItem(EditedMediaItem.Builder(media).setRemoveVideo(true).setDurationUs((s.sourceIn + s.duration) * 1000)
                 .setEffects(Effects(listOf<AudioProcessor>(Gain(s.volume.toFloat(), s.fade, s.duration)), emptyList())).build())
             sequences += seq.build()
         }

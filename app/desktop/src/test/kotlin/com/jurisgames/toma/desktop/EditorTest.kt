@@ -30,11 +30,13 @@ class EditorTest {
 
     /** Safety audit TM-1 (2026-11-24): a project someone hands over may only name files on this device. */
     @Test fun aHandedOverProjectNamesOnlyFilesOnThisDevice() {
-        for (ok in listOf("C:\\Users\\me\\a.mp4", "D:/v/a.mp4", "/storage/a.mp4", "content://media/external/video/1"))
+        for (ok in listOf("C:\\Users\\me\\a.mp4", "D:/v/a.mp4", "/storage/a.mp4", "content://media/external/video/1",
+            "file:///data/user/0/com.jurisgames.toma/files/shared/1-0/toma%20share%20a.jpg"))
             assertTrue(ProjectFile.localSource(ok), ok)
         for (bad in listOf("https://example.com/x.mp4", "http://x/y", "\\\\attacker\\share\\a.mp4", "//attacker/share/a.mp4",
             "\\\\?\\C:\\a.mp4", "concat:C:/a.mp4|C:/b.mp4", "subfile,,start,0,end,0,,:C:/a.mp4", "tcp://1.2.3.4:5", "-report",
-            "a.mp4", "", "C:/a\n.mp4", "file:C:/a.mp4"))
+            "a.mp4", "", "C:/a\n.mp4", "file:C:/a.mp4", "file://attacker/share/a.mp4", "file:////attacker/share/a.mp4",
+            "file:///\\\\attacker\\share\\a.mp4"))
             assertFalse(ProjectFile.localSource(bad), bad)
         val r = ProjectFile.readChecked("""{"toma":1,"clips":[{"source":"https://example.com/x.mp4","in":0,"out":1000},
             {"source":"C:/v/a.mp4","in":0,"out":1000}],"sounds":[{"source":"\\\\host\\s\\m.mp3","duration":1000}]}""")

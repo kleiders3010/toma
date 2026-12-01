@@ -108,7 +108,9 @@ class AndroidHost(private val ctx: Context, private val launch: Launchers) : Hos
     }
 
     override fun probe(path: String): Media? = runCatching {
-        val type = ctx.contentResolver.getType(Uri.parse(path)) ?: ""
+        // a copy of a shared file (file://, U-M21) has no type from the resolver: its name's extension says it
+        val type = ctx.contentResolver.getType(Uri.parse(path))
+            ?: Uri.parse(path).lastPathSegment?.substringAfterLast('.', "")?.lowercase()?.let { android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(it) } ?: ""
         if (type.startsWith("image/")) {
             val o = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
             ctx.contentResolver.openInputStream(Uri.parse(path))!!.use { android.graphics.BitmapFactory.decodeStream(it, null, o) }

@@ -55,7 +55,7 @@ private val ES = mapOf(
     ExportErrors.Why.Other.words to "Algo salió mal al hacer el video. Probá de nuevo; si vuelve a pasar, tocá Enviar comentarios.",
     "Back one frame" to "Un cuadro atrás", "Forward one frame" to "Un cuadro adelante",
     "This device can't read these, so they weren't added:" to "Este dispositivo no puede leer estos archivos, así que no se agregaron:",
-    "Add a video or photo first." to "Primero agregá un video o una foto.", "Adding..." to "Agregando...",
+    "Add a video or photo first." to "Primero agregá un video o una foto.", "Adding..." to "Agregando...", "Some shared files couldn't be copied into Toma (not enough space, or the other app stopped sharing them)." to "Algunos archivos compartidos no se pudieron copiar a Toma (no hay espacio, o la otra app dejó de compartirlos).",
     "More" to "Más", "Frame shape and background" to "Forma del cuadro y fondo", "Export" to "Exportar", "Done" to "Listo",
     "A smaller file: quick to send on WhatsApp." to "Un archivo más chico: rápido de mandar por WhatsApp.",
     "Sharp on any phone or computer." to "Nítido en cualquier teléfono o computadora.",

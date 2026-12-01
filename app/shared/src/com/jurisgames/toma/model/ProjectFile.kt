@@ -34,6 +34,9 @@ object ProjectFile {
     fun localSource(source: String): Boolean {
         if (source.isBlank() || source.length > 4096 || source.any { it < ' ' }) return false
         if (source.startsWith("content://")) return true
+        // Android's copy of a shared photo or video (U-M21) is file:///data/...: a local absolute path written as an
+        // address; file://host/... (another machine) and file:////... fall to the checks below and are refused
+        if (source.startsWith("file:///")) return localSource(source.removePrefix("file://"))
         if (source.startsWith("\\\\") || source.startsWith("//") || source.startsWith("\\/") || source.startsWith("/\\")) return false
         if (Regex("^[A-Za-z]:[\\\\/]").containsMatchIn(source)) return true
         if (Regex("^[A-Za-z][A-Za-z0-9+.-]*:").containsMatchIn(source)) return false

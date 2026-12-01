@@ -101,4 +101,35 @@ class ExportOnPhoneTest {
             assertEquals("column $x row $y is empty", 0, bmp.getPixel(x, y) ushr 24) // pinned: lines use at most 90% of the width
         }
     }
+
+    /**
+     * The editor's preview (CompositionPlayer, AndroidHost.use) takes a project with videos, a photo and a sound and
+     * gets ready. Toma 1.0.3 stopped the moment a video was added: Media3 needs every item's duration, only photos
+     * had one (found 2026-12-01; only the export was tested on a phone before).
+     */
+    @Test fun thePreviewPlaysVideosAndPhotos() {
+        val a = asset("a.mp4"); val b = asset("b.mp4"); val m = asset("m.m4a")
+        val photo = File(File(ctx.filesDir, "test-src").apply { mkdirs() }, "p.jpg")
+        photo.outputStream().use { Bitmap.createBitmap(64, 48, Bitmap.Config.ARGB_8888).apply { eraseColor(0xFFFF8800.toInt()) }.compress(Bitmap.CompressFormat.JPEG, 90, it) }
+        val p = project(a, b, m, text = false).let { it.copy(clips = it.clips + Clip(Uri.fromFile(photo).toString(), 0, 2000, still = true)) }
+        val ready = CountDownLatch(1)
+        var err: Throwable? = null
+        var player: androidx.media3.transformer.CompositionPlayer? = null
+        Handler(Looper.getMainLooper()).post {
+            try {
+                val cp = androidx.media3.transformer.CompositionPlayer.Builder(ctx).build()
+                player = cp
+                cp.addListener(object : androidx.media3.common.Player.Listener {
+                    override fun onPlaybackStateChanged(state: Int) { if (state == androidx.media3.common.Player.STATE_READY) ready.countDown() }
+                    override fun onPlayerError(e: androidx.media3.common.PlaybackException) { err = e; ready.countDown() }
+                })
+                cp.setComposition(Media3Project.composition(p, painter, withText = false))
+                cp.prepare()
+            } catch (t: Throwable) { err = t; ready.countDown() }
+        }
+        try {
+            assertTrue("the preview got ready", ready.await(60, TimeUnit.SECONDS))
+            assertEquals(null, err?.let { it.javaClass.name + " " + it.message + " " + it.stackTrace.take(6).joinToString(" < ") })
+        } finally { Handler(Looper.getMainLooper()).post { player?.release() } }
+    }
 }

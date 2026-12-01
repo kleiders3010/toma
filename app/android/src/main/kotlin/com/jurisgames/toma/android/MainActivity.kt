@@ -13,6 +13,8 @@ import com.jurisgames.toma.ui.Projects
 import com.jurisgames.toma.ui.Editor
 import com.jurisgames.toma.ui.TomaApp
 
+private const val NOT_COPIED = "Some shared files couldn't be copied into Toma (not enough space, or the other app stopped sharing them)."
+
 @UnstableApi
 class MainActivity : ComponentActivity() {
     private var mediaDone: ((List<Uri>) -> Unit)? = null
@@ -54,6 +56,12 @@ class MainActivity : ComponentActivity() {
         val projects = Projects(host.appFiles)
         val editor = Editor(projects.read() ?: Project(), projects::write)
         setContent { AppTheme { TomaApp(host, editor, projects) } }
+        // copies of shared files that no saved video uses any more go (U-M21); a share that opened the app is added
+        Thread {
+            val used = projects.list(withEmpty = true).flatMap { e -> e.project.clips.map { it.source } + e.project.sounds.map { it.source } }.toSet()
+            Shared.sweep(this, used + editor.project.clips.map { it.source } + editor.project.sounds.map { it.source })
+        }.start()
+        if (savedInstanceState == null) takeShared(intent)
         // Back steps out of what is picked first, then leaves as usual (U-M23, APP-RULES 170)
         onBackPressedDispatcher.addCallback(this, object : androidx.activity.OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
@@ -62,6 +70,23 @@ class MainActivity : ComponentActivity() {
                 moveTaskToBack(true)
             }
         })
+    }
+
+    override fun onNewIntent(intent: android.content.Intent) { super.onNewIntent(intent); setIntent(intent); takeShared(intent) }
+
+    /** photos and videos shared to Toma (U-M21): copied into the app off the main thread, then added like a pick */
+    private fun takeShared(intent: android.content.Intent?) {
+        val uris = Shared.uris(intent)
+        if (uris.isEmpty()) return
+        intent?.action = null // a recreated activity doesn't add them twice
+        android.widget.Toast.makeText(this, com.jurisgames.toma.ui.tr("Adding..."), android.widget.Toast.LENGTH_SHORT).show()
+        Thread {
+            val copied = Shared.copyIn(applicationContext, uris)
+            runOnUiThread {
+                com.jurisgames.toma.ui.Incoming.media.addAll(copied.mapNotNull { it.second })
+                if (copied.any { it.second == null }) android.widget.Toast.makeText(this, com.jurisgames.toma.ui.tr(NOT_COPIED), android.widget.Toast.LENGTH_LONG).show()
+            }
+        }.start()
     }
 
     override fun onStop() { super.onStop(); host.player.stop() }
