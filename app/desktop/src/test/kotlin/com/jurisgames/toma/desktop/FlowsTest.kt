@@ -14,6 +14,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.pinch
 import androidx.compose.ui.unit.dp
 import com.jurisgames.toma.model.Clip
 import com.jurisgames.toma.model.Project
@@ -91,6 +92,30 @@ class FlowsTest {
         rule.waitForIdle()
         assertTrue(editor.playhead in 3900..4100, "${editor.playhead}")
         assertEquals(Pick.ClipAt(1), editor.pick)
+    }
+
+    /** U-M18: two fingers spreading on the timeline zoom in, pinching zooms out; one finger still taps to seek */
+    @Test fun aPinchZoomsTheTimeline() {
+        val (_, editor, _) = start()
+        val z0 = editor.zoom
+        rule.onNodeWithTag("timelineView").performTouchInput {
+            pinch(Offset(centerX - 20f, centerY), Offset(centerX - 200f, centerY), Offset(centerX + 20f, centerY), Offset(centerX + 200f, centerY))
+        }
+        rule.waitForIdle()
+        assertTrue(editor.zoom > z0 * 2, "spread: zoomed in (${editor.zoom} from $z0)")
+        val z1 = editor.zoom
+        rule.onNodeWithTag("timelineView").performTouchInput {
+            pinch(Offset(centerX - 200f, centerY), Offset(centerX - 20f, centerY), Offset(centerX + 200f, centerY), Offset(centerX + 20f, centerY))
+        }
+        rule.waitForIdle()
+        assertTrue(editor.zoom < z1 / 2, "pinch: zoomed out (${editor.zoom} from $z1)")
+        assertTrue(editor.zoom in 0.01f..0.4f)
+        // after the pinch, one finger still seeks (nothing was left "pinching")
+        editor.zoom = 0.08f
+        rule.waitForIdle()
+        rule.onNodeWithTag("timeline").performTouchInput { click(with(rule.density) { Offset(120.dp.toPx(), 50.dp.toPx()) }) }
+        rule.waitForIdle()
+        assertTrue(editor.playhead in 1400..1600, "${editor.playhead}")
     }
 
     /** U-M19: hold a clip and drag it past the next one; a plain tap still only seeks and picks */

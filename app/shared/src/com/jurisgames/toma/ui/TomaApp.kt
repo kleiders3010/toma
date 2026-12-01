@@ -7,6 +7,10 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -52,6 +56,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -67,6 +72,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.zIndex
@@ -250,9 +256,9 @@ fun TomaApp(host: Host, editor: Editor, projects: Projects? = null) {
                 modifier = Modifier.semantics { contentDescription = tr("Forward one frame") }) { Text("1 ›") }
             OutlinedButton(onClick = { needsClip { stop(); editor.split() } }, contentPadding = Tight) { Text(tr("Split here")) }
             // zoom: smaller / bigger (U-M18's alternative to a pinch); here, so the timeline needs no row of its own
-            TextButton(onClick = { editor.zoom = (editor.zoom / 1.5f).coerceAtLeast(0.01f) }, enabled = editor.zoom > 0.011f, contentPadding = Tight,
+            TextButton(onClick = { editor.zoomOut() }, enabled = editor.zoom > 0.011f, contentPadding = Tight,
                 modifier = Modifier.testTag("zoomOut").semantics { contentDescription = tr("Zoom out") }) { Text("−") }
-            TextButton(onClick = { editor.zoom = (editor.zoom * 1.5f).coerceAtMost(0.4f) }, enabled = editor.zoom < 0.39f, contentPadding = Tight,
+            TextButton(onClick = { editor.zoomIn() }, enabled = editor.zoom < 0.39f, contentPadding = Tight,
                 modifier = Modifier.testTag("zoomIn").semantics { contentDescription = tr("Zoom in") }) { Text("+") }
             deleteLabel(editor.pick)?.let { label -> OutlinedButton(onClick = { stop(); editor.deletePicked() }, contentPadding = Tight, modifier = Modifier.testTag("delete")) { Text(label) } }
         }
@@ -484,14 +490,42 @@ private fun Timeline(host: Host, editor: Editor, phone: Boolean = false, onSeek:
     val thumbs = remember { mutableStateMapOf<String, ImageBitmap?>() }
     val density = LocalDensity.current
     val scroll = rememberScrollState()
+    // a pinch keeps the moment under the fingers where it is: the scroll it needs, applied once the wider/narrower
+    // timeline is laid out (a scroll before that is clamped to the old width)
+    var pinchTo by remember { mutableStateOf<Int?>(null) }
+    var pinching by remember { mutableStateOf(false) }
+    LaunchedEffect(zoom, pinchTo) { pinchTo?.let { withFrameNanos { }; scroll.scrollTo(it.coerceAtLeast(0)); pinchTo = null } }
     // the playhead stays in view: while playing, and after a seek that moved it out of view (U-M10, APP-RULES 213)
     LaunchedEffect(editor.playhead, zoom) {
+        if (pinching) return@LaunchedEffect // a pinch chose what is in view
         val x = with(density) { (editor.playhead * zoom).dp.toPx() }.toInt()
         val view = scroll.viewportSize
         if (view > 0 && (x < scroll.value || x > scroll.value + view * 0.85)) scroll.scrollTo((x - view / 4).coerceAtLeast(0))
     }
     Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp)) {
-        Box(Modifier.fillMaxWidth().horizontalScroll(scroll)) {
+        // pinch to zoom (U-M18; the − / + buttons stay): two fingers only, seen before the scroll, so one finger still
+        // scrolls, taps, scrubs and drags clips as before
+        Box(Modifier.fillMaxWidth().testTag("timelineView").pointerInput(Unit) {
+            awaitEachGesture {
+                awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                do {
+                    val ev = awaitPointerEvent(PointerEventPass.Initial)
+                    if (ev.changes.count { it.pressed } >= 2) {
+                        pinching = true
+                        val f = ev.calculateZoom()
+                        val old = editor.zoom
+                        val new = (old * f).coerceIn(0.01f, 0.4f)
+                        if (new != old) {
+                            val cx = ev.calculateCentroid(useCurrent = true).x
+                            editor.zoom = new
+                            pinchTo = ((scroll.value + cx) * new / old - cx).toInt()
+                        }
+                        ev.changes.forEach { it.consume() }
+                    }
+                } while (ev.changes.any { it.pressed })
+                pinching = false
+            }
+        }.horizontalScroll(scroll)) {
             Box(Modifier.width(widthDp).height((Lanes.BOTTOM + 2).dp).testTag("timeline").pointerInput(zoom, total) {
                 // a tap anywhere seeks to the finger, and on a clip, text or sound also picks it (U-M4, APP-RULES 210)
                 detectTapGestures { o ->
@@ -718,7 +752,7 @@ private fun Inspector(editor: Editor, keys: Boolean, settingsOnly: Boolean = fal
                 COLORS.forEach { col -> Swatch(col, p.background == col) { editor.change { it.copy(background = col) } } }
             }
             if (!settingsOnly) Text(tr("Pick a clip, text or sound on the timeline to change it."), fontSize = 12.sp, color = Color.Gray)
-            if (keys && !settingsOnly) Text(tr("Keys: Space plays, S splits, Delete removes, Ctrl+Z undoes."), fontSize = 12.sp, color = Color.Gray)
+            if (keys && !settingsOnly) Text(tr("Keys: Space plays, S splits, Delete removes, Ctrl+Z undoes, Ctrl + and Ctrl − zoom."), fontSize = 12.sp, color = Color.Gray)
         }
     }
 }

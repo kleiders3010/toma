@@ -36,6 +36,9 @@ class Editor(start: Project = Project(), private val saved: (Project) -> Unit = 
     var exporting by mutableStateOf(false)
     /** the timeline's zoom, dp per ms */
     var zoom by mutableStateOf(0.08f)
+    /** the − / + buttons and Ctrl − / Ctrl + (a pinch goes anywhere between the same ends) */
+    fun zoomIn() { zoom = (zoom * 1.5f).coerceAtMost(0.4f) }
+    fun zoomOut() { zoom = (zoom / 1.5f).coerceAtLeast(0.01f) }
     /** a source's name as the person knows it (Android: the file's display name, not its content address) */
     var names: (String) -> String = { java.io.File(it).name }
 

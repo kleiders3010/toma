@@ -196,11 +196,13 @@ fun main(args: Array<String>) {
     }
 }
 
-/** Space, S, Delete and Ctrl+Z/Y; not while typing in a text box (the box gets those keys). */
-private fun keys(e: androidx.compose.ui.input.key.KeyEvent, editor: Editor): Boolean {
+/** Space, S, Delete, Ctrl+Z/Y and Ctrl +/− (zoom); not while typing in a text box (the box gets those keys). */
+internal fun keys(e: androidx.compose.ui.input.key.KeyEvent, editor: Editor): Boolean {
     if (e.type != KeyEventType.KeyDown) return false
     if (editor.typing) return false
     return when {
+        e.isCtrlPressed && (e.key == Key.Equals || e.key == Key.Plus || e.key == Key.NumPadAdd) -> { editor.zoomIn(); true }
+        e.isCtrlPressed && (e.key == Key.Minus || e.key == Key.NumPadSubtract) -> { editor.zoomOut(); true }
         e.isCtrlPressed && e.key == Key.Z && !e.isShiftPressed -> { editor.undo(); true }
         e.isCtrlPressed && (e.key == Key.Y || (e.key == Key.Z && e.isShiftPressed)) -> { editor.redo(); true }
         e.key == Key.S && !e.isCtrlPressed -> { editor.split(); true }
