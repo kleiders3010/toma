@@ -606,7 +606,7 @@ private fun Timeline(host: Host, editor: Editor, phone: Boolean = false, onSeek:
                     Lane(widthDp, p.sounds.mapIndexed { i, s -> Bar(s.start, s.duration, host.name(s.source), editor.pick == Pick.SoundAt(i)) }, SoundColor, zoom, tr("Music or sound"),
                         onPick = { i -> editor.pick = Pick.SoundAt(i) },
                         onDrag = { i, ms -> editor.setSound(i, merge = true) { it.copy(start = (it.start + ms).coerceIn(0, maxOf(0, editor.project.length() - 100))) } },
-                        onDragEnd = editor::endDrag)
+                        onDragEnd = editor::endDrag, empty = tr("Music, a sound, or the sound of a video"))
                 }
                 // the playhead
                 Box(Modifier.offset(x = (editor.playhead * zoom).dp).width(2.dp).height(Lanes.BOTTOM.dp).background(Accent))
@@ -637,9 +637,14 @@ private object Lanes {
 private data class Bar(val start: Long, val length: Long, val label: String, val picked: Boolean)
 
 @Composable
-private fun Lane(widthDp: androidx.compose.ui.unit.Dp, bars: List<Bar>, color: Color, zoom: Float, kind: String, onPick: (Int) -> Unit, onDrag: (Int, Long) -> Unit, onDragEnd: () -> Unit) {
+private fun Lane(widthDp: androidx.compose.ui.unit.Dp, bars: List<Bar>, color: Color, zoom: Float, kind: String, onPick: (Int) -> Unit, onDrag: (Int, Long) -> Unit, onDragEnd: () -> Unit,
+                 empty: String? = null) {
     val density = LocalDensity.current
     Box(Modifier.height(Lanes.LANE_H.dp).width(widthDp)) {
+        // what an empty lane takes (U-M22: Android's file picker has no title, so nobody knew a video's sound counts)
+        if (bars.isEmpty() && empty != null)
+            Text(empty, fontSize = 11.sp, color = color.copy(alpha = 0.9f), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 6.dp).align(Alignment.CenterStart).testTag("laneHint"))
         bars.forEachIndexed { i, b ->
             Box(Modifier.offset(x = (b.start * zoom).dp).width(maxOf(6f, b.length * zoom).dp).fillMaxHeight()
                 .clip(RoundedCornerShape(5.dp)).background(color)

@@ -66,6 +66,7 @@ private val ES = mapOf(
     "Put the playhead on this clip to trim it there." to "Poné el cursor de reproducción sobre este clip para recortarlo ahí.",
     "Small" to "Chico", "Medium" to "Mediano", "Large" to "Grande", "Very large" to "Muy grande",
     "Add music, a sound, or the sound of a video" to "Agregar música, un sonido o el sonido de un video",
+    "Music, a sound, or the sound of a video" to "Música, un sonido o el sonido de un video",
     "A video is still being made" to "Todavía se está haciendo un video",
     "Closing Toma stops it, and that video won't be saved." to "Si cerrás Toma se detiene, y ese video no se va a guardar.",
     "Stop it and close" to "Detenerlo y cerrar", "Keep making it" to "Seguir haciéndolo",

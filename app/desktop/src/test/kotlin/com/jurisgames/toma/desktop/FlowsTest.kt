@@ -79,6 +79,16 @@ class FlowsTest {
         assertEquals(listOf(two), store.list().map { it.project })
     }
 
+    // U-M22: Android's picker has no title, so the empty sound lane says a video's sound counts too; gone once used
+    @Test fun theEmptySoundLaneSaysWhatItTakes() {
+        val (_, editor, _) = start(wide = false)
+        rule.onNodeWithTag("laneHint", useUnmergedTree = true).assertExists()
+        rule.onNodeWithText(tr("Music, a sound, or the sound of a video"), useUnmergedTree = true).assertExists()
+        editor.change { it.copy(sounds = listOf(com.jurisgames.toma.model.Sound(File(home, "s.mp3").path, 0, duration = 2000))) }
+        rule.waitForIdle()
+        rule.onNodeWithTag("laneHint", useUnmergedTree = true).assertDoesNotExist()
+    }
+
     @Test fun aTapOnAClipSeeksToTheFinger() {
         val (_, editor, _) = start()
         // default zoom 0.08 dp per ms: 120 dp in = 1500 ms, halfway into the first clip; the clip row starts 28 dp down
